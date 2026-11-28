@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.io.PrintStream
+import java.net.SocketTimeoutException
 import java.util.concurrent.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -446,6 +447,114 @@ class BoundedOutputWriterTest {
     }
 
     @Test
+    fun `should sanitize socket timeout during write or flush without retrying or closing`() {
+        for (phase in FailurePhase.entries) {
+            for (failAfterPartialWrite in if (phase == FailurePhase.WRITE) listOf(false, true) else listOf(false)) {
+                val output = FailingOutputStream(phase, failAfterPartialWrite) {
+                    throw SocketTimeoutException("Sensitive transport details")
+                }
+
+                val failure = assertFailure(
+                    BoundedOutputWriter().write(output, "{}"),
+                    OutputWriteError.OUTPUT_WRITE_FAILED,
+                    partial = true
+                )
+
+                assertEquals("Failed to write response to output stream", failure.message)
+                assertEquals(1, output.writeCalls)
+                assertFalse(output.closed)
+                when {
+                    phase == FailurePhase.FLUSH -> {
+                        assertEquals(1, output.flushCalls)
+                        assertContentEquals("{}\n".encodeToByteArray(), output.received.toByteArray())
+                    }
+                    failAfterPartialWrite -> {
+                        assertEquals(0, output.flushCalls)
+                        assertContentEquals("{".encodeToByteArray(), output.received.toByteArray())
+                    }
+                    else -> {
+                        assertEquals(0, output.flushCalls)
+                        assertEquals(0, output.received.size())
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `should honor interruption during a socket write or flush timeout`() {
+        for (phase in FailurePhase.entries) {
+            withClearInterruptFlag {
+                val output = FailingOutputStream(phase) {
+                    Thread.currentThread().interrupt()
+                    throw SocketTimeoutException("Timed out")
+                }
+
+                assertFailsWith<InterruptedException> { BoundedOutputWriter().write(output, "{}") }
+                assertTrue(Thread.currentThread().isInterrupted, phase.name)
+                assertEquals(1, output.writeCalls)
+            }
+        }
+    }
+
+    @Test
+    fun `should restore the interrupt flag and propagate the same exception from write or flush`() {
+        for (phase in FailurePhase.entries) {
+            withClearInterruptFlag {
+                val exception = InterruptedException("Output interrupted")
+                val output = FailingOutputStream(phase) { throw exception }
+
+                val thrown = assertFailsWith<InterruptedException> {
+                    BoundedOutputWriter().write(output, "{}")
+                }
+
+                assertSame(exception, thrown)
+                assertTrue(Thread.currentThread().isInterrupted, phase.name)
+                assertEquals(1, output.writeCalls)
+            }
+        }
+    }
+
+    @Test
+    fun `should preserve interruption signaled by PrintStream during write`() {
+        for (exception in listOf(SocketTimeoutException("Timed out"), InterruptedIOException("Interrupted"))) {
+            withClearInterruptFlag {
+                val underlying = FailingOutputStream(FailurePhase.WRITE) { throw exception }
+
+                assertFailsWith<InterruptedException> {
+                    BoundedOutputWriter().write(PrintStream(underlying), "{}")
+                }
+
+                assertTrue(Thread.currentThread().isInterrupted)
+                assertEquals(1, underlying.writeCalls)
+                assertEquals(0, underlying.flushCalls)
+                assertFalse(underlying.closed)
+            }
+        }
+    }
+
+    @Test
+    fun `should report PrintStream flush timeout as a sticky output failure`() {
+        withClearInterruptFlag {
+            val underlying = FailingOutputStream(FailurePhase.FLUSH) {
+                throw SocketTimeoutException("Sensitive transport details")
+            }
+
+            val failure = assertFailure(
+                BoundedOutputWriter().write(PrintStream(underlying), "{}"),
+                OutputWriteError.OUTPUT_WRITE_FAILED,
+                partial = true
+            )
+
+            assertEquals("Failed to write response to output stream", failure.message)
+            assertFalse(Thread.currentThread().isInterrupted)
+            assertEquals(1, underlying.writeCalls)
+            assertTrue(underlying.flushCalls >= 1)
+            assertFalse(underlying.closed)
+        }
+    }
+
+    @Test
     fun `should propagate interrupted IO exception`() {
 
         val exception = InterruptedIOException(
@@ -624,6 +733,52 @@ class BoundedOutputWriterTest {
         assertEquals(0, output.flushCalls)
         assertEquals(0, output.bytes.size())
         assertFalse(output.closed)
+    }
+
+    private inline fun withClearInterruptFlag(block: () -> Unit) {
+        val wasInterrupted = Thread.interrupted()
+        try {
+            block()
+        } finally {
+            Thread.interrupted()
+            if (wasInterrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    private enum class FailurePhase { WRITE, FLUSH }
+
+    private class FailingOutputStream(
+        private val phase: FailurePhase,
+        private val failAfterPartialWrite: Boolean = false,
+        private val failIo: () -> Nothing
+    ) : OutputStream() {
+        val received = ByteArrayOutputStream()
+        var writeCalls = 0
+            private set
+        var flushCalls = 0
+            private set
+        var closed = false
+            private set
+
+        override fun write(value: Int) = write(byteArrayOf(value.toByte()), 0, 1)
+
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            writeCalls++
+            if (phase == FailurePhase.WRITE) {
+                if (failAfterPartialWrite) received.write(bytes[offset].toInt())
+                failIo()
+            }
+            received.write(bytes, offset, length)
+        }
+
+        override fun flush() {
+            flushCalls++
+            if (phase == FailurePhase.FLUSH) failIo()
+        }
+
+        override fun close() {
+            closed = true
+        }
     }
 
     private fun failingStream(

@@ -4,6 +4,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.io.PrintStream
+import java.net.SocketTimeoutException
 
 /**
  * Writes a complete UTF-8 CLI response followed by LF.
@@ -94,6 +95,12 @@ internal class BoundedOutputWriter(
 
             ensureNotInterrupted()
 
+        } catch (exception: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw exception
+        } catch (_: SocketTimeoutException) {
+            ensureNotInterrupted()
+            return outputWriteFailed()
         } catch (exception: InterruptedIOException) {
 
             throw exception

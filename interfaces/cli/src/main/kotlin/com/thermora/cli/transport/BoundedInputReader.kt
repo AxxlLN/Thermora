@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 
 /**
  * Reads a complete CLI request from an input stream.
@@ -85,16 +86,19 @@ internal class BoundedInputReader(
                     else -> output.write(buffer, 0, count)
                 }
             }
+        } catch (exception: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw exception
+        } catch (_: SocketTimeoutException) {
+            ensureNotInterrupted()
+            return inputReadFailed()
         } catch (exception: InterruptedIOException) {
             throw exception
         } catch (_: IOException) {
 
             ensureNotInterrupted()
 
-            return InputReadResult.Failure(
-                error = InputReadError.INPUT_READ_FAILED,
-                message = "Failed to read request from input stream"
-            )
+            return inputReadFailed()
         }
 
         ensureNotInterrupted()
@@ -103,6 +107,12 @@ internal class BoundedInputReader(
             output.toByteArray()
         )
     }
+
+    private fun inputReadFailed(): InputReadResult.Failure =
+        InputReadResult.Failure(
+            error = InputReadError.INPUT_READ_FAILED,
+            message = "Failed to read request from input stream"
+        )
 
     private fun requestTooLarge(): InputReadResult.Failure =
         InputReadResult.Failure(

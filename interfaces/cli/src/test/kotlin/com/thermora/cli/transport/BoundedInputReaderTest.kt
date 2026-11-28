@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -282,6 +283,52 @@ class BoundedInputReaderTest {
     }
 
     @Test
+    fun `should sanitize socket timeouts on each read path`() {
+        val timeout = SocketTimeoutException("Sensitive transport details")
+        for (bulkResult in listOf(null, 0, 1)) {
+            val failure = assertIs<InputReadResult.Failure>(
+                BoundedInputReader(maxRequestBytes = 1).read(
+                    streamFailingOnRead(bulkResult) { throw timeout }
+                ),
+                "bulkResult=$bulkResult"
+            )
+
+            assertEquals(InputReadError.INPUT_READ_FAILED, failure.error)
+            assertEquals("Failed to read request from input stream", failure.message)
+        }
+    }
+
+    @Test
+    fun `should honor interruption during a socket read timeout`() {
+        withClearInterruptFlag {
+            val stream = streamFailingOnRead(bulkResult = null) {
+                Thread.currentThread().interrupt()
+                throw SocketTimeoutException("Read timed out")
+            }
+
+            assertFailsWith<InterruptedException> { BoundedInputReader().read(stream) }
+            assertTrue(Thread.currentThread().isInterrupted)
+        }
+    }
+
+    @Test
+    fun `should restore the interrupt flag and propagate the same exception on each read path`() {
+        for (bulkResult in listOf(null, 0, 1)) {
+            withClearInterruptFlag {
+                val exception = InterruptedException("Read interrupted")
+                val stream = streamFailingOnRead(bulkResult) { throw exception }
+
+                val thrown = assertFailsWith<InterruptedException> {
+                    BoundedInputReader(maxRequestBytes = 1).read(stream)
+                }
+
+                assertSame(exception, thrown)
+                assertTrue(Thread.currentThread().isInterrupted, "bulkResult=$bulkResult")
+            }
+        }
+    }
+
+    @Test
     fun `should propagate interrupted IO exception`() {
 
         val exception = InterruptedIOException(
@@ -460,6 +507,28 @@ class BoundedInputReaderTest {
 
         assertEquals(expectedError, failure.error)
     }
+
+    private inline fun withClearInterruptFlag(block: () -> Unit) {
+        val wasInterrupted = Thread.interrupted()
+        try {
+            block()
+        } finally {
+            Thread.interrupted()
+            if (wasInterrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    // null fails in bulk read, 0 reaches the fallback, and 1 fills the byte budget.
+    private fun streamFailingOnRead(bulkResult: Int?, failRead: () -> Nothing): InputStream =
+        object : InputStream() {
+            override fun read(): Int = failRead()
+
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                val count = bulkResult ?: failRead()
+                if (count == 1) bytes[offset] = '{'.code.toByte()
+                return count
+            }
+        }
 
     private fun failingStream(
         exception: Exception

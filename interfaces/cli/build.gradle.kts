@@ -14,6 +14,8 @@ dependencies {
     implementation(project(":application:core"))
     implementation(project(":infrastructure:serialization"))
 
+    implementation("com.fasterxml.jackson.core:jackson-core:2.22.3")
+
     testImplementation(kotlin("test"))
 }
 

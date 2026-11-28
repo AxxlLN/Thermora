@@ -18,7 +18,7 @@ internal class ProtocolJsonReader(
     fun nextToken(): JsonToken? {
         val token = parser.nextToken()
         if (token == JsonToken.FIELD_NAME || token == JsonToken.VALUE_STRING) {
-            validateUnicode(parser.text)
+            requireProtocolUnicode(parser.text)
         }
         return token
     }
@@ -88,19 +88,6 @@ internal class ProtocolJsonReader(
                 limits?.record(parser.textLength <= ProtocolLimits.MAX_NUMBER_LENGTH)
             JsonToken.VALUE_TRUE, JsonToken.VALUE_FALSE, JsonToken.VALUE_NULL -> Unit
             else -> error("Expected a JSON value")
-        }
-    }
-
-    private fun validateUnicode(text: String) {
-        var index = 0
-        while (index < text.length) {
-            val char = text[index++]
-            if (char.isHighSurrogate()) {
-                if (index == text.length || !text[index].isLowSurrogate()) throw InvalidProtocolJson()
-                index++
-            } else if (char.isLowSurrogate()) {
-                throw InvalidProtocolJson()
-            }
         }
     }
 

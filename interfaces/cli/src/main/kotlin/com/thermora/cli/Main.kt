@@ -6,6 +6,7 @@ import com.thermora.cli.command.CliCommand
 import com.thermora.cli.command.CommandDispatcher
 import com.thermora.cli.command.CommandHandler
 import com.thermora.cli.command.CommandParser
+import com.thermora.cli.command.handler.DescribeModelCommandHandler
 import com.thermora.cli.command.handler.HelpCommandHandler
 import com.thermora.cli.command.handler.ListModelsCommandHandler
 import com.thermora.cli.command.handler.VersionCommandHandler
@@ -44,6 +45,14 @@ fun main(args: Array<String>) {
             CliCommand.LIST_MODELS to CommandHandler { arguments ->
 
                 ListModelsCommandHandler(
+                    bindings = bindings,
+                    responseWriter = responseWriter
+                ).execute(arguments)
+            },
+
+            CliCommand.DESCRIBE_MODEL to CommandHandler { arguments ->
+
+                DescribeModelCommandHandler(
                     bindings = bindings,
                     responseWriter = responseWriter
                 ).execute(arguments)

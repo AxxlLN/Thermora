@@ -1,9 +1,11 @@
 package com.thermora.cli.command.handler
 
 import com.thermora.calculation.api.metadata.CalculationModelId
+import com.thermora.cli.binding.ModelBinding
 import com.thermora.cli.binding.ModelBindingRegistry
 import com.thermora.cli.command.CommandArguments
 import com.thermora.cli.command.CommandHandler
+import com.thermora.cli.command.SchemaDirection
 import com.thermora.cli.execution.CliExitCode
 import com.thermora.cli.execution.error.DispatchFailure
 import com.thermora.cli.execution.error.ErrorMapper
@@ -13,17 +15,22 @@ import com.thermora.cli.protocol.json.JsonDataBuilder
 import com.thermora.cli.protocol.json.JsonDataBuildResult
 import com.thermora.cli.protocol.json.ModelMetadataJson
 import com.thermora.cli.protocol.response.ResponseEnvelope
+import com.thermora.cli.schema.SchemaLoadResult
+import com.thermora.cli.schema.SchemaResourceLoader
 
 /**
- * Returns public metadata for a registered calculation model.
+ * Describes registered calculation models and their
+ * versioned serialization schemas.
  *
- * Does not read stdin, validate inputs or execute calculations.
+ * Does not read standard input or execute calculations.
  */
 internal class DescribeModelCommandHandler(
     private val bindings: ModelBindingRegistry,
     private val responseWriter: MachineResponseWriter,
     private val dataBuilder: JsonDataBuilder =
-        JsonDataBuilder()
+        JsonDataBuilder(),
+    private val schemaLoader: SchemaResourceLoader =
+        SchemaResourceLoader()
 ) : CommandHandler {
 
     override fun execute(
@@ -34,9 +41,8 @@ internal class DescribeModelCommandHandler(
             "Unexpected arguments for describe-model command"
         }
 
-        val modelId = CalculationModelId(
-            arguments.modelId
-        )
+        val modelId =
+            CalculationModelId(arguments.modelId)
 
         val binding = bindings.find(modelId)
             ?: return writeFailure(
@@ -45,16 +51,24 @@ internal class DescribeModelCommandHandler(
                 )
             )
 
-        // Runtime schema resources will be connected
-        // during the next implementation stage.
-        if (arguments.schemaDirection != null) {
+        val direction = arguments.schemaDirection
 
-            return writeFailure(
-                ErrorMapper.fromDispatch(
-                    DispatchFailure.SCHEMA_RESOURCE_UNAVAILABLE
-                )
+        return if (direction == null) {
+
+            describeMetadata(binding)
+
+        } else {
+
+            describeSchema(
+                binding = binding,
+                direction = direction
             )
         }
+    }
+
+    private fun describeMetadata(
+        binding: ModelBinding<*, *>
+    ): CliExitCode {
 
         val result = dataBuilder.build {
 
@@ -80,40 +94,103 @@ internal class DescribeModelCommandHandler(
             )
         }
 
-        return when (result) {
+        return writeData(result)
+    }
 
-            is JsonDataBuildResult.Success -> {
+    private fun describeSchema(
+        binding: ModelBinding<*, *>,
+        direction: SchemaDirection
+    ): CliExitCode {
 
-                responseWriter.write(
-                    response = ResponseEnvelope.Success(
-                        requestId = null,
-                        data = result.json
-                    ),
-                    intendedExit = CliExitCode.SUCCESS
-                )
+        val schema = when (direction) {
+
+            SchemaDirection.INPUT ->
+                binding.inputSchema
+
+            SchemaDirection.OUTPUT ->
+                binding.outputSchema
+        }
+
+        val loaded = schemaLoader.load(schema)
+
+        return when (loaded) {
+
+            is SchemaLoadResult.Success -> {
+
+                val result = dataBuilder.build {
+
+                    writeStringField(
+                        "modelId",
+                        binding.descriptor.id.value
+                    )
+
+                    writeStringField(
+                        "modelVersion",
+                        binding.descriptor.version
+                    )
+
+                    writeStringField(
+                        "direction",
+                        direction.wireName
+                    )
+
+                    writeStringField(
+                        "schemaId",
+                        schema.id
+                    )
+
+                    writeNumberField(
+                        "schemaVersion",
+                        schema.version
+                    )
+
+                    writeFieldName("schema")
+
+                    writeRawValue(loaded.json)
+                }
+
+                writeData(result)
             }
 
-            is JsonDataBuildResult.Failure -> {
-
+            is SchemaLoadResult.Failure ->
                 writeFailure(
-                    ErrorMapper.fromResponseEncode(
-                        result.error
+                    ErrorMapper.fromDispatch(
+                        DispatchFailure
+                            .SCHEMA_RESOURCE_UNAVAILABLE
                     )
                 )
-            }
         }
+    }
+
+    private fun writeData(
+        result: JsonDataBuildResult
+    ): CliExitCode = when (result) {
+
+        is JsonDataBuildResult.Success ->
+            responseWriter.write(
+                response = ResponseEnvelope.Success(
+                    requestId = null,
+                    data = result.json
+                ),
+                intendedExit = CliExitCode.SUCCESS
+            )
+
+        is JsonDataBuildResult.Failure ->
+            writeFailure(
+                ErrorMapper.fromResponseEncode(
+                    result.error
+                )
+            )
     }
 
     private fun writeFailure(
         failure: MappedError
-    ): CliExitCode {
-
-        return responseWriter.write(
+    ): CliExitCode =
+        responseWriter.write(
             response = ResponseEnvelope.Failure(
                 requestId = null,
                 error = failure.error
             ),
             intendedExit = failure.exitCode
         )
-    }
 }

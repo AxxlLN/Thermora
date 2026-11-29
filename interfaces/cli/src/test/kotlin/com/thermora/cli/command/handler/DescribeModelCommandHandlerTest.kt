@@ -19,6 +19,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import com.thermora.cli.command.SchemaDirection
+import com.thermora.cli.schema.SchemaResourceLoader
+import com.thermora.cli.schema.SchemaResourceSource
 
 class DescribeModelCommandHandlerTest {
 
@@ -147,42 +149,6 @@ class DescribeModelCommandHandlerTest {
         )
 
         assertModelNotFound(fixture)
-    }
-
-    @Test
-    fun `returns unavailable for input schema before runtime resources integration`() {
-
-        val fixture = Fixture()
-
-        assertEquals(
-            CliExitCode.INTERNAL_ERROR,
-            fixture.handler.execute(
-                CommandArguments.DescribeModel(
-                    modelId = "sealed-housing-legacy",
-                    schemaDirection = SchemaDirection.INPUT
-                )
-            )
-        )
-
-        assertSchemaUnavailable(fixture)
-    }
-
-    @Test
-    fun `returns unavailable for output schema before runtime resources integration`() {
-
-        val fixture = Fixture()
-
-        assertEquals(
-            CliExitCode.INTERNAL_ERROR,
-            fixture.handler.execute(
-                CommandArguments.DescribeModel(
-                    modelId = "sealed-housing-legacy",
-                    schemaDirection = SchemaDirection.OUTPUT
-                )
-            )
-        )
-
-        assertSchemaUnavailable(fixture)
     }
 
     @Test
@@ -386,6 +352,50 @@ class DescribeModelCommandHandlerTest {
 
             assertEquals("", fixture.stderr())
         }
+    }
+
+    @Test
+    fun `returns unavailable when input schema resource is missing`() {
+
+        val fixture = Fixture(
+            schemaLoader = SchemaResourceLoader(
+                source = SchemaResourceSource { null }
+            )
+        )
+
+        assertEquals(
+            CliExitCode.INTERNAL_ERROR,
+            fixture.handler.execute(
+                CommandArguments.DescribeModel(
+                    modelId = "sealed-housing-legacy",
+                    schemaDirection = SchemaDirection.INPUT
+                )
+            )
+        )
+
+        assertSchemaUnavailable(fixture)
+    }
+
+    @Test
+    fun `returns unavailable when output schema resource is missing`() {
+
+        val fixture = Fixture(
+            schemaLoader = SchemaResourceLoader(
+                source = SchemaResourceSource { null }
+            )
+        )
+
+        assertEquals(
+            CliExitCode.INTERNAL_ERROR,
+            fixture.handler.execute(
+                CommandArguments.DescribeModel(
+                    modelId = "sealed-housing-legacy",
+                    schemaDirection = SchemaDirection.OUTPUT
+                )
+            )
+        )
+
+        assertSchemaUnavailable(fixture)
     }
 
     private fun assertModelNotFound(
@@ -598,7 +608,9 @@ class DescribeModelCommandHandlerTest {
         dataBuilder: JsonDataBuilder =
             JsonDataBuilder(),
         private val output: OutputStream =
-            ByteArrayOutputStream()
+            ByteArrayOutputStream(),
+        schemaLoader: SchemaResourceLoader =
+            SchemaResourceLoader()
     ) {
 
         private val errors =
@@ -616,7 +628,8 @@ class DescribeModelCommandHandlerTest {
         val handler = DescribeModelCommandHandler(
             bindings = ModelBindingRegistry(bindings),
             responseWriter = responseWriter,
-            dataBuilder = dataBuilder
+            dataBuilder = dataBuilder,
+            schemaLoader = schemaLoader
         )
 
         fun execute(

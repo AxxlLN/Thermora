@@ -6,7 +6,9 @@ import com.thermora.cli.protocol.json.ProtocolJsonFactory.MAX_RESPONSE_JSON_BYTE
 import com.thermora.cli.protocol.response.ResponseEncodeError
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 
 /**
  * Result of constructing a JSON response data object.
@@ -125,8 +127,9 @@ internal class JsonDataBuilder(
                     throw InvalidProtocolJson()
                 }
 
-                while (reader.nextToken() != null) {
-                    // Validate all tokens, including Unicode.
+                reader.readValue()
+                if (reader.nextToken() != null) {
+                    throw InvalidProtocolJson()
                 }
             }
     }
@@ -135,17 +138,13 @@ internal class JsonDataBuilder(
 
     private class BoundedDataOutput(
         private val maxBytes: Int
-    ) : OutputStream() {
-
-        private val buffer = ByteArrayOutputStream(
-            minOf(1024, maxBytes)
-        )
+    ) : ByteArrayOutputStream(minOf(1024, maxBytes)) {
 
         override fun write(value: Int) {
 
             ensureCapacity(1)
 
-            buffer.write(value)
+            super.write(value)
         }
 
         override fun write(
@@ -162,15 +161,22 @@ internal class JsonDataBuilder(
 
             ensureCapacity(length)
 
-            buffer.write(source, offset, length)
+            super.write(source, offset, length)
         }
 
-        fun json(): String =
-            buffer.toString(Charsets.UTF_8)
+        fun json(): String = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(buf, 0, count))
+                .toString()
+        } catch (_: CharacterCodingException) {
+            throw InvalidProtocolJson()
+        }
 
         private fun ensureCapacity(length: Int) {
 
-            if (length > maxBytes - buffer.size()) {
+            if (length > maxBytes - count) {
                 throw DataTooLarge()
             }
         }

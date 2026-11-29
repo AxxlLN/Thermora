@@ -23,6 +23,41 @@ class JsonDataBuilderTest {
     }
 
     @Test
+    fun `rejects a second root introduced by raw insertion`() {
+        val result = builder.build {
+            writeFieldName("value")
+            writeRawValue("""1} {"second":2""")
+        }
+
+        assertEquals(JsonDataBuildResult.Failure(ResponseEncodeError.INVALID_RESPONSE), result)
+    }
+
+    @Test
+    fun `rejects malformed generator UTF8 without substituting replacement characters`() {
+        val malformed = byteArrayOf(0xc3.toByte(), 0x28)
+        val result = builder.build {
+            writeFieldName("value")
+            writeUTF8String(malformed, 0, malformed.size)
+        }
+
+        assertEquals(JsonDataBuildResult.Failure(ResponseEncodeError.INVALID_RESPONSE), result)
+    }
+
+    @Test
+    fun `preserves valid UTF8 and nested raw numeric lexemes`() {
+        val raw = """{"values":[1.2300e+02,-0.0,1e-300,"🌡️","\uD83C\uDF21"]}"""
+        val result = assertIs<JsonDataBuildResult.Success>(
+            builder.build {
+                writeStringField("literal", "\uFFFD")
+                writeFieldName("raw")
+                writeRawValue(raw)
+            }
+        )
+
+        assertEquals("""{"literal":"�","raw":$raw}""", result.json)
+    }
+
+    @Test
     fun `builds object with primitive fields`() {
 
         val result = assertIs<JsonDataBuildResult.Success>(

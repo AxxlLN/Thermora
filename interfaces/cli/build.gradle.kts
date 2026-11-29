@@ -5,10 +5,10 @@ plugins {
 
 group = "com.thermora"
 
-val cliVersion = providers.gradleProperty("thermora.cli.version")
-val coreVersion = providers.gradleProperty("thermora.core.version")
+val cliVersionProperty = providers.gradleProperty("thermora.cli.version")
+val coreVersionProperty = providers.gradleProperty("thermora.core.version")
 
-version = cliVersion.get()
+version = cliVersionProperty.get()
 
 repositories {
     mavenCentral()
@@ -23,37 +23,31 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
-val generatedBuildMetadataDirectory =
-    layout.buildDirectory.dir("generated/sources/buildMetadata/kotlin")
+abstract class GenerateBuildMetadata : DefaultTask() {
 
-val generateBuildMetadata = tasks.register("generateBuildMetadata") {
+    @get:Input
+    abstract val cliVersion: Property<String>
 
-    group = "build"
-    description = "Generates Thermora CLI build version metadata"
+    @get:Input
+    abstract val coreVersion: Property<String>
 
-    inputs.property("cliVersion", cliVersion)
-    inputs.property("coreVersion", coreVersion)
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
 
-    outputs.dir(generatedBuildMetadataDirectory)
-
-    doLast {
-
-        val versionPattern = Regex(
-            """(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?"""
-        )
-
+    @TaskAction
+    fun generate() {
         val resolvedCliVersion = cliVersion.get()
         val resolvedCoreVersion = coreVersion.get()
 
-        require(versionPattern.matches(resolvedCliVersion)) {
+        require(isSemanticVersion(resolvedCliVersion)) {
             "Invalid Thermora CLI build version"
         }
 
-        require(versionPattern.matches(resolvedCoreVersion)) {
+        require(isSemanticVersion(resolvedCoreVersion)) {
             "Invalid Thermora Core build version"
         }
 
-        val outputFile = generatedBuildMetadataDirectory
+        val outputFile = outputDirectory
             .get()
             .file("com/thermora/cli/version/GeneratedBuildMetadata.kt")
             .asFile
@@ -79,6 +73,28 @@ val generateBuildMetadata = tasks.register("generateBuildMetadata") {
             Charsets.UTF_8
         )
     }
+
+    private fun isSemanticVersion(value: String): Boolean {
+        val number = """(?:0|[1-9][0-9]*+)"""
+        val identifiers = """[0-9A-Za-z-]++(?:\.[0-9A-Za-z-]++)*+"""
+        val pattern = Regex("""$number\.$number\.$number(?:-($identifiers))?(?:\+$identifiers)?""")
+        val match = pattern.matchEntire(value) ?: return false
+        val prerelease = match.groups[1]?.value ?: return true
+
+        return prerelease.splitToSequence('.').none { identifier ->
+            identifier.length > 1 && identifier.startsWith('0') &&
+                identifier.all { it in '0'..'9' }
+        }
+    }
+}
+
+val generateBuildMetadata = tasks.register<GenerateBuildMetadata>("generateBuildMetadata") {
+    group = "build"
+    description = "Generates Thermora CLI build version metadata"
+
+    cliVersion.set(cliVersionProperty)
+    coreVersion.set(coreVersionProperty)
+    outputDirectory.set(layout.buildDirectory.dir("generated/sources/buildMetadata/kotlin"))
 }
 
 kotlin {
@@ -86,7 +102,7 @@ kotlin {
 
     sourceSets {
         main {
-            kotlin.srcDir(generatedBuildMetadataDirectory)
+            kotlin.srcDir(generateBuildMetadata.flatMap { it.outputDirectory })
         }
     }
 }

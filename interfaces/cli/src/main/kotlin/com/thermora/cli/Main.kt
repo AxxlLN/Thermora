@@ -1,17 +1,19 @@
+
 package com.thermora.cli
 
-import com.thermora.cli.binding.DefaultModelBindings
-import com.thermora.cli.binding.ModelBindingRegistry
+import com.thermora.cli.bootstrap.CliBootstrap
 import com.thermora.cli.command.CliCommand
 import com.thermora.cli.command.CommandDispatcher
 import com.thermora.cli.command.CommandHandler
 import com.thermora.cli.command.CommandParser
+import com.thermora.cli.command.handler.CalculateCommandHandler
 import com.thermora.cli.command.handler.DescribeModelCommandHandler
 import com.thermora.cli.command.handler.HelpCommandHandler
 import com.thermora.cli.command.handler.ListModelsCommandHandler
 import com.thermora.cli.command.handler.ValidateCommandHandler
 import com.thermora.cli.command.handler.VersionCommandHandler
 import com.thermora.cli.diagnostics.StandardCommandErrorHandler
+import com.thermora.cli.execution.calculation.CalculationExecutor
 import com.thermora.cli.execution.request.RequestPreparer
 import com.thermora.cli.execution.response.MachineResponseWriter
 import kotlin.system.exitProcess
@@ -23,11 +25,9 @@ fun main(args: Array<String>) {
         errorOutput = System.err
     )
 
-    val bindings by lazy {
+    val runtime by lazy {
 
-        ModelBindingRegistry(
-            DefaultModelBindings.create()
-        )
+        CliBootstrap.createDefault()
     }
 
     val dispatcher = CommandDispatcher(
@@ -47,7 +47,7 @@ fun main(args: Array<String>) {
             CliCommand.LIST_MODELS to CommandHandler { arguments ->
 
                 ListModelsCommandHandler(
-                    bindings = bindings,
+                    bindings = runtime.bindings,
                     responseWriter = responseWriter
                 ).execute(arguments)
             },
@@ -55,7 +55,7 @@ fun main(args: Array<String>) {
             CliCommand.DESCRIBE_MODEL to CommandHandler { arguments ->
 
                 DescribeModelCommandHandler(
-                    bindings = bindings,
+                    bindings = runtime.bindings,
                     responseWriter = responseWriter
                 ).execute(arguments)
             },
@@ -65,7 +65,21 @@ fun main(args: Array<String>) {
                 ValidateCommandHandler(
                     input = System.`in`,
                     requestPreparer = RequestPreparer(
-                        bindings = bindings
+                        bindings = runtime.bindings
+                    ),
+                    responseWriter = responseWriter
+                ).execute(arguments)
+            },
+
+            CliCommand.CALCULATE to CommandHandler { arguments ->
+
+                CalculateCommandHandler(
+                    input = System.`in`,
+                    requestPreparer = RequestPreparer(
+                        bindings = runtime.bindings
+                    ),
+                    calculationExecutor = CalculationExecutor(
+                        core = runtime.core
                     ),
                     responseWriter = responseWriter
                 ).execute(arguments)

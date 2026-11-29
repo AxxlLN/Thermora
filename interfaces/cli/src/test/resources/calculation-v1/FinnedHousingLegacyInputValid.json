@@ -1,0 +1,245 @@
+{
+  "ambient": {
+    "temperature": {
+      "kelvin": 313.0
+    }
+  },
+  "source": {
+    "power": {
+      "value": 4.3,
+      "unit": {
+        "kind": "standard",
+        "id": "W"
+      }
+    }
+  },
+  "enclosure": {
+    "length": {
+      "value": 0.121,
+      "unit": {
+        "kind": "standard",
+        "id": "m"
+      }
+    },
+    "width": {
+      "value": 0.078,
+      "unit": {
+        "kind": "standard",
+        "id": "m"
+      }
+    },
+    "height": {
+      "value": 0.039,
+      "unit": {
+        "kind": "standard",
+        "id": "m"
+      }
+    }
+  },
+  "fins": {
+    "width": {
+      "value": 0.003,
+      "unit": {
+        "kind": "standard",
+        "id": "m"
+      }
+    },
+    "height": {
+      "value": 0.025,
+      "unit": {
+        "kind": "standard",
+        "id": "m"
+      }
+    },
+    "length": {
+      "value": 0.039,
+      "unit": {
+        "kind": "standard",
+        "id": "m"
+      }
+    },
+    "countPerSide": 10,
+    "spacing": {
+      "value": 0.00533,
+      "unit": {
+        "kind": "standard",
+        "id": "m"
+      }
+    }
+  },
+  "heatedZone": {
+    "length": {
+      "value": 0.112,
+      "unit": {
+        "kind": "standard",
+        "id": "m"
+      }
+    },
+    "width": {
+      "value": 0.069,
+      "unit": {
+        "kind": "standard",
+        "id": "m"
+      }
+    },
+    "height": {
+      "value": 0.0055,
+      "unit": {
+        "kind": "standard",
+        "id": "m"
+      }
+    },
+    "volumeFillCoefficient": 0.5
+  },
+  "criticalElement": {
+    "power": {
+      "value": 1.25,
+      "unit": {
+        "kind": "standard",
+        "id": "W"
+      }
+    },
+    "transitionToCaseResistance": {
+      "value": 5.0,
+      "unit": {
+        "kind": "standard",
+        "id": "K/W"
+      }
+    },
+    "caseToRadiatorResistance": {
+      "value": 0.5,
+      "unit": {
+        "kind": "standard",
+        "id": "K/W"
+      }
+    }
+  },
+  "elementWithRadiatorArea": {
+    "value": 0.00423,
+    "unit": {
+      "kind": "standard",
+      "id": "m2"
+    }
+  },
+  "enclosureEmissivity": 0.9,
+  "externalProbes": {
+    "enclosureRises": [
+      {
+        "kelvinDelta": 5.0
+      },
+      {
+        "kelvinDelta": 10.0
+      },
+      {
+        "kelvinDelta": 15.0
+      }
+    ]
+  },
+  "internalProbes": {
+    "wallGaps": [
+      {
+        "wallIndex": 1,
+        "gap": {
+          "value": 0.003,
+          "unit": {
+            "kind": "standard",
+            "id": "m"
+          }
+        },
+        "convectionMultiplier": 1.0
+      },
+      {
+        "wallIndex": 2,
+        "gap": {
+          "value": 0.003,
+          "unit": {
+            "kind": "standard",
+            "id": "m"
+          }
+        },
+        "convectionMultiplier": 1.0
+      },
+      {
+        "wallIndex": 3,
+        "gap": {
+          "value": 0.003,
+          "unit": {
+            "kind": "standard",
+            "id": "m"
+          }
+        },
+        "convectionMultiplier": 1.0
+      },
+      {
+        "wallIndex": 4,
+        "gap": {
+          "value": 0.003,
+          "unit": {
+            "kind": "standard",
+            "id": "m"
+          }
+        },
+        "convectionMultiplier": 1.0
+      },
+      {
+        "wallIndex": 5,
+        "gap": {
+          "value": 0.0265,
+          "unit": {
+            "kind": "standard",
+            "id": "m"
+          }
+        },
+        "convectionMultiplier": 0.7
+      },
+      {
+        "wallIndex": 6,
+        "gap": {
+          "value": 0.004,
+          "unit": {
+            "kind": "standard",
+            "id": "m"
+          }
+        },
+        "convectionMultiplier": 1.3
+      }
+    ],
+    "referenceZoneTemperature": {
+      "kelvin": 360.63098423378119
+    },
+    "trialZoneRises": [
+      {
+        "kelvinDelta": 10.0
+      },
+      {
+        "kelvinDelta": 20.0
+      },
+      {
+        "kelvinDelta": 40.0
+      }
+    ],
+    "trialResistances": [
+      {
+        "value": 5.0556031543490354,
+        "unit": {
+          "kind": "standard",
+          "id": "K/W"
+        }
+      },
+      {
+        "value": 4.5439787678362187,
+        "unit": {
+          "kind": "standard",
+          "id": "K/W"
+        }
+      },
+      {
+        "value": 4.0195022659471871,
+        "unit": {
+          "kind": "standard",
+          "id": "K/W"
+        }
+      }
+    ]
+  }
+}

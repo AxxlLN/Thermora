@@ -3,6 +3,8 @@ package com.thermora.cli.execution.response
 import com.thermora.cli.execution.CliExitCode
 import com.thermora.cli.execution.error.ErrorMapper
 import com.thermora.cli.execution.error.MappedError
+import com.thermora.cli.protocol.error.ProtocolErrorStage
+import com.thermora.cli.protocol.response.ResponseEncodeError
 import com.thermora.cli.protocol.response.ResponseEncodeResult
 import com.thermora.cli.protocol.response.ResponseEnvelope
 import com.thermora.cli.protocol.response.StrictJsonResponseEncoder
@@ -90,7 +92,7 @@ internal class MachineResponseWriter(
 
                 writeEncoded(
                     json = encoded.json,
-                    requestId = response.requestId,
+                    response = response,
                     intendedExit = intendedExit
                 )
             }
@@ -98,10 +100,13 @@ internal class MachineResponseWriter(
             is ResponseEncodeResult.Failure -> {
 
                 fallback(
-                    requestId = response.requestId,
+                    response = response,
+                    intendedExit = intendedExit,
                     failure = ErrorMapper.fromResponseEncode(
                         encoded.error
-                    )
+                    ),
+                    limitExceeded = encoded.error == ResponseEncodeError.RESPONSE_LIMIT_EXCEEDED ||
+                            encoded.error == ResponseEncodeError.RESPONSE_TOO_LARGE
                 )
             }
         }
@@ -109,7 +114,7 @@ internal class MachineResponseWriter(
 
     private fun writeEncoded(
         json: String,
-        requestId: String?,
+        response: ResponseEnvelope,
         intendedExit: CliExitCode
     ): CliExitCode {
 
@@ -144,9 +149,11 @@ internal class MachineResponseWriter(
                     state = State.PREPARING
 
                     fallback(
-                        requestId = requestId,
+                        response = response,
+                        intendedExit = intendedExit,
                         failure = ErrorMapper
-                            .fromOutputPreparation(result)
+                            .fromOutputPreparation(result),
+                        limitExceeded = result.error == OutputWriteError.RESPONSE_TOO_LARGE
                     )
                 }
             }
@@ -154,8 +161,10 @@ internal class MachineResponseWriter(
     }
 
     private fun fallback(
-        requestId: String?,
-        failure: MappedError
+        response: ResponseEnvelope,
+        intendedExit: CliExitCode,
+        failure: MappedError,
+        limitExceeded: Boolean
     ): CliExitCode {
 
         check(state == State.PREPARING) {
@@ -169,13 +178,25 @@ internal class MachineResponseWriter(
 
         fallbackUsed = true
 
+        // A budget failure while reporting an output error must not replace that error.
+        val fallbackFailure = if (
+            limitExceeded &&
+            response is ResponseEnvelope.Failure &&
+            response.error.stage == ProtocolErrorStage.OUTPUT &&
+            response.diagnostics.isNotEmpty()
+        ) {
+            MappedError(response.error, intendedExit)
+        } else {
+            failure
+        }
+
         return deliver(
             response = ResponseEnvelope.Failure(
-                requestId = requestId,
-                error = failure.error,
+                requestId = response.requestId,
+                error = fallbackFailure.error,
                 diagnostics = emptyList()
             ),
-            intendedExit = failure.exitCode
+            intendedExit = fallbackFailure.exitCode
         )
     }
 

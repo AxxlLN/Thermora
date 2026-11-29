@@ -1,0 +1,178 @@
+package com.thermora.cli.protocol.json
+
+import com.fasterxml.jackson.core.JsonGenerator
+import com.fasterxml.jackson.core.exc.StreamConstraintsException
+import com.thermora.cli.protocol.json.ProtocolJsonFactory.MAX_RESPONSE_JSON_BYTES
+import com.thermora.cli.protocol.response.ResponseEncodeError
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.OutputStream
+
+/**
+ * Result of constructing a JSON response data object.
+ */
+internal sealed interface JsonDataBuildResult {
+
+    data class Success(
+        val json: String
+    ) : JsonDataBuildResult
+
+    data class Failure(
+        val error: ResponseEncodeError
+    ) : JsonDataBuildResult
+}
+
+/**
+ * Constructs bounded JSON objects for successful CLI responses.
+ *
+ * Does not construct response envelopes, perform transport I/O,
+ * classify errors or execute calculation models.
+ *
+ * The supplied writer must write fields of the root object
+ * without closing the root object itself.
+ */
+internal class JsonDataBuilder(
+    private val maxBytes: Int = MAX_RESPONSE_JSON_BYTES
+) {
+
+    init {
+        require(maxBytes in 1..MAX_RESPONSE_JSON_BYTES) {
+            "JSON data byte limit is outside the supported range"
+        }
+    }
+
+    fun build(
+        writeFields: JsonGenerator.() -> Unit
+    ): JsonDataBuildResult = try {
+
+        val output = BoundedDataOutput(maxBytes)
+
+        ProtocolJsonFactory
+            .createResponseGenerator(output)
+            .use { generator ->
+
+                generator.writeStartObject()
+
+                val rootObject = generator.outputContext
+
+                generator.writeFields()
+
+                if (
+                    generator.isClosed ||
+                    generator.outputContext !== rootObject
+                ) {
+                    throw InvalidProtocolJson()
+                }
+
+                generator.writeEndObject()
+            }
+
+        val json = output.json()
+
+        validateObject(json)
+
+        JsonDataBuildResult.Success(json)
+
+    } catch (_: DataTooLarge) {
+
+        JsonDataBuildResult.Failure(
+            ResponseEncodeError.RESPONSE_TOO_LARGE
+        )
+
+    } catch (_: StreamConstraintsException) {
+
+        JsonDataBuildResult.Failure(
+            ResponseEncodeError.RESPONSE_LIMIT_EXCEEDED
+        )
+
+    } catch (_: InvalidProtocolJson) {
+
+        JsonDataBuildResult.Failure(
+            ResponseEncodeError.INVALID_RESPONSE
+        )
+
+    } catch (_: com.fasterxml.jackson.core.exc.StreamReadException) {
+
+        JsonDataBuildResult.Failure(
+            ResponseEncodeError.INVALID_RESPONSE
+        )
+
+    } catch (_: com.fasterxml.jackson.core.exc.StreamWriteException) {
+
+        JsonDataBuildResult.Failure(
+            ResponseEncodeError.INVALID_RESPONSE
+        )
+
+    } catch (exception: InterruptedException) {
+
+        Thread.currentThread().interrupt()
+
+        throw exception
+    }
+
+    private fun validateObject(json: String) {
+
+        ProtocolJsonFactory
+            .createResponseDataParser(json)
+            .use { parser ->
+
+                val reader = ProtocolJsonReader(parser, json)
+
+                if (
+                    reader.nextToken() !=
+                    com.fasterxml.jackson.core.JsonToken.START_OBJECT
+                ) {
+                    throw InvalidProtocolJson()
+                }
+
+                while (reader.nextToken() != null) {
+                    // Validate all tokens, including Unicode.
+                }
+            }
+    }
+
+    private class DataTooLarge : IOException()
+
+    private class BoundedDataOutput(
+        private val maxBytes: Int
+    ) : OutputStream() {
+
+        private val buffer = ByteArrayOutputStream(
+            minOf(1024, maxBytes)
+        )
+
+        override fun write(value: Int) {
+
+            ensureCapacity(1)
+
+            buffer.write(value)
+        }
+
+        override fun write(
+            source: ByteArray,
+            offset: Int,
+            length: Int
+        ) {
+
+            java.util.Objects.checkFromIndexSize(
+                offset,
+                length,
+                source.size
+            )
+
+            ensureCapacity(length)
+
+            buffer.write(source, offset, length)
+        }
+
+        fun json(): String =
+            buffer.toString(Charsets.UTF_8)
+
+        private fun ensureCapacity(length: Int) {
+
+            if (length > maxBytes - buffer.size()) {
+                throw DataTooLarge()
+            }
+        }
+    }
+}

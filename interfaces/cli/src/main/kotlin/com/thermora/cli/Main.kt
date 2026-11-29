@@ -6,6 +6,7 @@ import com.thermora.cli.command.CommandParser
 import com.thermora.cli.command.handler.HelpCommandHandler
 import com.thermora.cli.command.handler.VersionCommandHandler
 import com.thermora.cli.diagnostics.StandardCommandErrorHandler
+import com.thermora.cli.execution.response.MachineResponseWriter
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
@@ -13,12 +14,16 @@ fun main(args: Array<String>) {
     val dispatcher = CommandDispatcher(
         parser = CommandParser(),
         handlers = mapOf(
+
             CliCommand.HELP to HelpCommandHandler(
                 output = System.out
             ),
+
             CliCommand.VERSION to VersionCommandHandler(
-                output = System.out,
-                version = "0.1.0"
+                responseWriter = MachineResponseWriter(
+                    output = System.out,
+                    errorOutput = System.err
+                )
             )
         ),
         errorHandler = StandardCommandErrorHandler(

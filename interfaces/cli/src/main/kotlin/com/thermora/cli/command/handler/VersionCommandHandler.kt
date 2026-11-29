@@ -3,21 +3,26 @@ package com.thermora.cli.command.handler
 import com.thermora.cli.command.CommandArguments
 import com.thermora.cli.command.CommandHandler
 import com.thermora.cli.execution.CliExitCode
-import java.io.PrintStream
+import com.thermora.cli.execution.error.ErrorMapper
+import com.thermora.cli.execution.response.MachineResponseWriter
+import com.thermora.cli.protocol.ProtocolVersion
+import com.thermora.cli.protocol.json.JsonDataBuilder
+import com.thermora.cli.protocol.json.JsonDataBuildResult
+import com.thermora.cli.protocol.response.ResponseEnvelope
+import com.thermora.cli.version.CliVersionInfo
 
 /**
- * Prints CLI version information.
+ * Returns machine-readable CLI and Core version information.
+ *
+ * Does not initialize the calculation runtime or read stdin.
  */
 internal class VersionCommandHandler(
-    private val output: PrintStream,
-    private val version: String
+    private val responseWriter: MachineResponseWriter,
+    private val versionInfo: CliVersionInfo =
+        CliVersionInfo.current(),
+    private val dataBuilder: JsonDataBuilder =
+        JsonDataBuilder()
 ) : CommandHandler {
-
-    init {
-        require(version.isNotBlank()) {
-            "CLI version must not be blank"
-        }
-    }
 
     override fun execute(
         arguments: CommandArguments
@@ -27,12 +32,56 @@ internal class VersionCommandHandler(
             "Unexpected arguments for version command"
         }
 
-        output.println("Thermora CLI $version")
+        val result = dataBuilder.build {
 
-        return if (output.checkError()) {
-            CliExitCode.INTERNAL_ERROR
-        } else {
-            CliExitCode.SUCCESS
+            writeStringField(
+                "cliVersion",
+                versionInfo.cliVersion
+            )
+
+            writeStringField(
+                "coreVersion",
+                versionInfo.coreVersion
+            )
+
+            writeArrayFieldStart(
+                "supportedProtocolVersions"
+            )
+
+            ProtocolVersion.supported.forEach {
+                writeNumber(it)
+            }
+
+            writeEndArray()
+        }
+
+        return when (result) {
+
+            is JsonDataBuildResult.Success -> {
+
+                responseWriter.write(
+                    response = ResponseEnvelope.Success(
+                        requestId = null,
+                        data = result.json
+                    ),
+                    intendedExit = CliExitCode.SUCCESS
+                )
+            }
+
+            is JsonDataBuildResult.Failure -> {
+
+                val failure = ErrorMapper.fromResponseEncode(
+                    result.error
+                )
+
+                responseWriter.write(
+                    response = ResponseEnvelope.Failure(
+                        requestId = null,
+                        error = failure.error
+                    ),
+                    intendedExit = failure.exitCode
+                )
+            }
         }
     }
 }

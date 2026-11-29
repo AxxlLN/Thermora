@@ -106,7 +106,7 @@ cmake-build-*/
 # CMake generated files
 **/compile_commands.json
 **/CTestTestfile.cmake
-**/Testing/
+/desktop/qt-app/**/Testing/
 
 # ==============================
 # Qt 6

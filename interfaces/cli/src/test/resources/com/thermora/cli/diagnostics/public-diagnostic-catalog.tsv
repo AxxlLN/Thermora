@@ -1,0 +1,91 @@
+# Independent literals from Core producer paths and approved publication policy (D1 audit oracle).
+# Columns: fixture ID, rule, code, producer severity (* = all), message, source (- = null), detail key/value pairs.
+I-01	S	CALCULATION_MODEL_NOT_FOUND	*	Calculation model was not found.	-
+I-02	S	CALCULATION_INPUT_TYPE_MISMATCH	*	Calculation input type is incompatible.	-
+I-03	S	CALCULATION_OUTPUT_TYPE_MISMATCH	*	Calculation output type is incompatible.	-
+I-04	S	CALCULATION_EXECUTION_FAILED	*	Calculation could not be completed.	-
+I-05	S	CALCULATION_INVALID_OUTPUT	*	Calculation returned invalid output.	-
+I-06	S	CALCULATION_MODEL_ALREADY_REGISTERED	*	Calculation model is already registered.	-
+N-07	S	NOT_POSITIVE_NUMBER	*	A value must be finite and positive.	-
+N-08	S	NON_FINITE_NUMBER	*	A value must be finite.	-
+N-09	S	OUT_OF_RANGE	*	A value is outside the permitted range.	-
+D1-P01	P	INVALID_TOTAL_POWER	ERROR	Total dissipated power must be positive and finite	sealed-housing-legacy
+D1-P02	P	INVALID_ELEMENT_AREA	ERROR	Element with radiator area must be positive and have area dimension	sealed-housing-legacy
+D1-P03	P	SEALED_LEGACY_INVALID_HEAT_TRANSFER_INPUT	ERROR	Invalid explicit heat transfer parameters	heatTransfer
+D1-P04	P	SEALED_LEGACY_INTERMEDIATE_SOURCE_LIMITATIONS	WARNING	Excel empty Q15/Q16 references are treated as zero; S13 mixes height and element power, and E27/E28 use C26 in the final ratio; manual trial resistances are preserved	sealed-housing-legacy	cells	S12:S13,E27:E28,V11:V13,W24:W26
+D1-existing	P	SEALED_LEGACY_APPLICABILITY_UNKNOWN	WARNING	The applicability range of the empirical Excel correlations has not been established	sealed-housing-legacy
+D1-P05	P	INVALID_TOTAL_POWER	ERROR	totalPower must be positive and finite	internal-mixing-legacy
+D1-P06	P	INVALID_ELEMENT_AREA	ERROR	elementWithRadiatorArea must be positive and finite	internal-mixing-legacy
+D1-P07	P	INVALID_ELEMENT_AREA	ERROR	Element with radiator must have area dimension	internal-mixing-legacy
+D1-P08	P	INVALID_ELEMENT_POWER	ERROR	Critical element power must be finite and non-negative	internal-mixing-legacy
+D1-P09	P	INVALID_ENCLOSURE_RISE	ERROR	Enclosure temperature rise must be finite and non-negative	internal-mixing-legacy
+D1-P10	P	INCONSISTENT_ENCLOSURE_TEMPERATURE	ERROR	Enclosure temperature must equal ambient temperature plus enclosure rise	internal-mixing-legacy
+D1-P11	P	INTERNAL_MIXING_INVALID_HEAT_TRANSFER_INPUT	ERROR	Invalid explicit heat transfer parameters	heatTransfer
+D1-P12	P	INTERNAL_MIXING_LEGACY_CONVECTION_ONLY_RESISTANCE	WARNING	Total coefficients include radiation, but trial resistance and dissipated power use convection alone as in Excel	internal-mixing-legacy	cells	Q11:Q13,Q22:Q24,Q33:Q35
+D1-P13	P	INTERNAL_MIXING_LEGACY_APPLICABILITY_UNKNOWN	WARNING	The applicability range of the empirical internal mixing correlation has not been established	internal-mixing-legacy
+D1-P14	P	INTERNAL_MIXING_LEGACY_JUNCTION_USES_ZONE	WARNING	Legacy Excel calculates junction temperature from heated-zone temperature rather than element temperature	internal-mixing-legacy
+D1-P15	P	EXTERNAL_COOLING_INVALID_TOTAL_POWER	ERROR	Total thermal power must be finite and positive	-
+D1-P16	P	EXTERNAL_COOLING_INVALID_ELEMENT_AREA	ERROR	Element area must have area dimension	elementWithRadiatorArea
+D1-P17	P	EXTERNAL_COOLING_INVALID_ELEMENT_AREA	ERROR	Element area must be finite and positive	-
+D1-P18	P	EXTERNAL_COOLING_INVALID_HEAT_TRANSFER_INPUT	ERROR	Invalid explicit heat transfer parameters	heatTransfer
+D1-P19	P	EXTERNAL_COOLING_LEGACY_INTERMEDIATE_LIMITATIONS	WARNING	Manual trial resistances and the V13 face area in reduced emissivity are preserved; intermediate transfer does not recalibrate final power correlations	external-cooling-legacy	cells	R16,E18,W11:W13,AA11,AA23
+D1-P20	P	EXTERNAL_COOLING_LEGACY_APPLICABILITY_UNKNOWN	WARNING	The applicability range of the empirical Excel correlations has not been established	external-cooling-legacy
+S-10	S	SEALED_LEGACY_CALCULATION_ERROR	*	Sealed housing calculation could not be completed.	sealed-housing-legacy
+S-11	S	INTERNAL_MIXING_CALCULATION_ERROR	*	Internal mixing calculation could not be completed.	internal-mixing-legacy
+S-12	S	EXTERNAL_COOLING_CALCULATION_ERROR	*	External cooling calculation could not be completed.	external-cooling-legacy
+S-13	S	FINNED_HOUSING_CALCULATION_ERROR	*	Finned housing calculation could not be completed.	finned-housing-legacy
+S-14	S	FORCED_COOLING_NUMERICAL_ERROR	*	Forced cooling calculation could not be completed.	forced-cooling-legacy
+S-15	S	PERFORATED_HOUSING_NUMERICAL_ERROR	*	Perforated housing calculation could not be completed.	perforated-housing-legacy
+D1-P21	P	FINNED_HOUSING_INVALID_TOTAL_POWER	ERROR	Total thermal power must be positive	source.power
+D1-P22	P	FINNED_HOUSING_INVALID_ELEMENT_AREA	ERROR	Element area must be positive and have area dimension	elementWithRadiatorArea
+D1-P23	P	FINNED_HOUSING_INVALID_EMISSIVITY	ERROR	Enclosure emissivity must be in range (0, 1]	enclosureEmissivity
+D1-P24	P	FINNED_HOUSING_INVALID_FIN_PACKING	WARNING	Fins do not fit within enclosure width	fins
+D1-P25	P	FINNED_HOUSING_INVALID_EXTERNAL_PROBES	ERROR	Exactly three positive external trial rises are required	externalProbes.enclosureRises
+D1-P26	P	FINNED_HOUSING_INVALID_WALL_CONFIGURATION	ERROR	Exactly six uniquely indexed walls (1..6) are required	internalProbes.wallGaps
+D1-P27	P	FINNED_HOUSING_INVALID_INTERNAL_PROBES	ERROR	Exactly three trial rises and resistances are required	internalProbes
+D1-P28	P	FINNED_HOUSING_INVALID_INTERNAL_RISE	ERROR	Internal trial rises must be positive	internalProbes.trialZoneRises
+D1-P29	P	FINNED_HOUSING_INVALID_INTERNAL_RESISTANCE	ERROR	Internal trial resistances must be positive	internalProbes.trialResistances
+D1-P30	P	FINNED_HOUSING_INVALID_REFERENCE_TEMPERATURE	ERROR	Reference zone temperature must exceed ambient temperature	internalProbes.referenceZoneTemperature
+F2	F2	FINNED_HOUSING_INVALID_WALL_PARAMETERS	*	-	-
+F1	F1	FINNED_HOUSING_INVALID_REFERENCE_TEMPERATURE	*	-	-
+D1-P31	P	FINNED_HOUSING_LEGACY_APPLICABILITY_UNKNOWN	WARNING	The applicability range of the empirical Excel correlations has not been established	finned-housing-legacy	sheet	Оребрение герметичного корпуса	cell	AC12,AC25
+D1-P32	P	FINNED_HOUSING_LEGACY_FIXED_CORRELATIONS	WARNING	Final temperature rises use fixed power correlations and are not recalibrated from fin geometry or trial heat transfer	finned-housing-legacy	sheet	Оребрение герметичного корпуса	cell	AC12,AC25
+D1-P33	P	FINNED_HOUSING_CHANNEL_CORRECTION_OUTSIDE_RANGE	WARNING	Channel correction exceeds one and predicts channel air below ambient temperature	finned-housing-legacy	sheet	Оребрение герметичного корпуса	cell	L5
+D1-P34	P	FINNED_HOUSING_CHANNEL_CORRECTION_OUTSIDE_RANGE	WARNING	Channel correction exceeds one and predicts channel air below ambient temperature	finned-housing-legacy	sheet	Оребрение герметичного корпуса	cell	L6
+D1-P35	P	FINNED_HOUSING_CHANNEL_CORRECTION_OUTSIDE_RANGE	WARNING	Channel correction exceeds one and predicts channel air below ambient temperature	finned-housing-legacy	sheet	Оребрение герметичного корпуса	cell	L7
+D1-P36	P	FORCED_COOLING_INVALID_INPUT	ERROR	Wrong dimension or non-positive value	elementWithRadiatorArea
+D1-P37	P	FORCED_COOLING_INVALID_INPUT	ERROR	Wrong dimension or non-positive value	fanVolumeFlow
+D1-P38	P	FORCED_COOLING_INVALID_INPUT	ERROR	Wrong dimension or non-positive value	componentLength
+D1-P39	P	FORCED_COOLING_INVALID_INPUT	ERROR	Total power must be positive (T18 divides by power)	source.power
+D1-P40	P	FORCED_COOLING_INVALID_INPUT	ERROR	Ambient must exceed zero kelvin	ambient.temperature
+D1-P41	P	FORCED_COOLING_INVALID_INPUT	ERROR	Zone trial must exceed enclosure trial (J8)	trialZoneTemperature	sheet	Продуваемый корпус	cell	J8
+D1-P42	P	FORCED_COOLING_INVALID_INPUT	ERROR	Enclosure trial must exceed ambient	trialEnclosureTemperature
+D1-P43	P	FORCED_COOLING_INVALID_INPUT	ERROR	Heated zone must fit inside enclosure	heatedZone
+D1-P44	P	FORCED_COOLING_UNDEFINED_AUXILIARY	WARNING	Relative convergence is undefined	P4	sheet	Продуваемый корпус	cell	P4
+D1-P45	P	FORCED_COOLING_UNDEFINED_AUXILIARY	WARNING	Relative convergence is undefined	P5	sheet	Продуваемый корпус	cell	P5
+D1-P46	P	FORCED_COOLING_UNDEFINED_AUXILIARY	WARNING	Relative convergence is undefined	P6	sheet	Продуваемый корпус	cell	P6
+D1-P47	P	FORCED_COOLING_UNDEFINED_AUXILIARY	WARNING	Suggested temperature is not representable	O12	sheet	Продуваемый корпус	cell	O12
+D1-P48	P	FORCED_COOLING_UNDEFINED_AUXILIARY	WARNING	Suggested temperature is not representable	O13	sheet	Продуваемый корпус	cell	O13
+D1-P49	P	FORCED_COOLING_UNDEFINED_AUXILIARY	WARNING	Zero denominator in suggested zone update	O13	sheet	Продуваемый корпус	cell	O13
+D1-P50	P	FORCED_COOLING_LEGACY_CORRELATIONS	WARNING	Unverified empirical correlations and legacy Celsius convergence coordinates are preserved literally	G10:G17	sheet	Продуваемый корпус	cell	G10:G17
+D1-P51	P	FORCED_COOLING_CONVERGENCE_UNDEFINED	WARNING	One or more relative convergence percentages are undefined	P4:P6	sheet	Продуваемый корпус	cell	P4:P6
+D1-P52	P	FORCED_COOLING_NOT_CONVERGED	WARNING	Manual trial does not meet the 3 percent criterion	P4:P6	sheet	Продуваемый корпус	cell	P4:P6
+D1-P53	P	FORCED_COOLING_NEGATIVE_AIR_POWER	WARNING	Legacy polynomial predicts negative air power	G12	sheet	Продуваемый корпус	cell	G12
+D1-P54	P	PERFORATED_HOUSING_INVALID_INPUT	ERROR	Wrong dimension or non-positive value	elementWithRadiatorArea
+D1-P55	P	PERFORATED_HOUSING_INVALID_INPUT	ERROR	Wrong dimension or non-positive value	convectionCoefficient
+D1-P56	P	PERFORATED_HOUSING_INVALID_INPUT	ERROR	Wrong dimension or non-positive value	firstIterationPower
+D1-P57	P	PERFORATED_HOUSING_INVALID_INPUT	ERROR	Total power must be positive (T18 divides by power)	source.power
+D1-P58	P	PERFORATED_HOUSING_INVALID_INPUT	ERROR	Ambient must exceed zero kelvin	ambient.temperature
+D1-P59	P	PERFORATED_HOUSING_INVALID_INPUT	ERROR	Zone trial must exceed enclosure trial (J9)	trialZoneTemperature
+D1-P60	P	PERFORATED_HOUSING_INVALID_INPUT	ERROR	Enclosure trial must exceed ambient	trialEnclosureTemperature
+D1-P61	P	PERFORATED_HOUSING_INVALID_INPUT	ERROR	Heated zone must fit inside enclosure	heatedZone
+D1-P62	P	PERFORATED_HOUSING_INVALID_INPUT	ERROR	Opening areas cannot exceed the enclosure surface	perforation
+D1-P63	P	PERFORATED_HOUSING_UNDEFINED_AUXILIARY	WARNING	Relative convergence is undefined	P4	sheet	Перфорированный корпус	cell	P4
+D1-P64	P	PERFORATED_HOUSING_UNDEFINED_AUXILIARY	WARNING	Relative convergence is undefined	P5	sheet	Перфорированный корпус	cell	P5
+D1-P65	P	PERFORATED_HOUSING_UNDEFINED_AUXILIARY	WARNING	Relative convergence is undefined	P6	sheet	Перфорированный корпус	cell	P6
+D1-P66	P	PERFORATED_HOUSING_UNDEFINED_AUXILIARY	WARNING	Suggested temperature is not representable	N16	sheet	Перфорированный корпус	cell	N16
+D1-P67	P	PERFORATED_HOUSING_UNDEFINED_AUXILIARY	WARNING	Suggested temperature is not representable	N15	sheet	Перфорированный корпус	cell	N15
+D1-P68	P	PERFORATED_HOUSING_UNDEFINED_AUXILIARY	WARNING	Zero denominator in suggested zone update	N15	sheet	Перфорированный корпус	cell	N15
+D1-P69	P	PERFORATED_HOUSING_LEGACY_CORRELATIONS	WARNING	Unverified empirical correlations and legacy Celsius coordinates are preserved literally	C10,H16	sheet	Перфорированный корпус	cell	C10,H16
+D1-P70	P	PERFORATED_HOUSING_CONVERGENCE_UNDEFINED	WARNING	One or more relative convergence percentages are undefined	P4:P6	sheet	Перфорированный корпус	cell	P4:P6
+D1-P71	P	PERFORATED_HOUSING_NOT_CONVERGED	WARNING	Manual trial does not meet the 3 percent convergence criterion	P4:P6	sheet	Перфорированный корпус	cell	P4:P6

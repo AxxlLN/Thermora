@@ -119,3 +119,13 @@ application {
 tasks.test {
     useJUnitPlatform()
 }
+
+sourceSets {
+    named("test") {
+        resources.srcDir(
+            rootProject.layout.projectDirectory.dir(
+                "infrastructure/serialization/src/test/resources"
+            )
+        )
+    }
+}

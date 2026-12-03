@@ -1,5 +1,7 @@
 package com.thermora.cli.protocol.response
 
+import com.thermora.cli.protocol.json.ResponseEncodeError
+
 internal sealed interface ResponseEncodeResult {
     data class Success(val json: String) : ResponseEncodeResult
 
@@ -7,10 +9,4 @@ internal sealed interface ResponseEncodeResult {
         val error: ResponseEncodeError,
         val message: String
     ) : ResponseEncodeResult
-}
-
-internal enum class ResponseEncodeError {
-    INVALID_RESPONSE,
-    RESPONSE_LIMIT_EXCEEDED,
-    RESPONSE_TOO_LARGE
 }

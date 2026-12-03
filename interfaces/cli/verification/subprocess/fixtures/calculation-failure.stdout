@@ -1,0 +1,1 @@
+{"protocolVersion":1,"requestId":"audit-real-42","status":"failure","error":{"stage":"calculation","code":"CALCULATION_FAILED","message":"Calculation could not be completed"},"diagnostics":[{"code":"SEALED_LEGACY_INVALID_HEAT_TRANSFER_INPUT","message":"Invalid explicit heat transfer parameters","severity":"error","source":"heatTransfer","details":{}}]}

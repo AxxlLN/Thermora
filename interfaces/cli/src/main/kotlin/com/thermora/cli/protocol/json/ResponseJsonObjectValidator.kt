@@ -3,7 +3,7 @@ package com.thermora.cli.protocol.json
 import com.fasterxml.jackson.core.JsonToken
 import com.fasterxml.jackson.core.exc.StreamConstraintsException
 import com.fasterxml.jackson.core.exc.StreamReadException
-import com.thermora.cli.protocol.response.ResponseEncodeError
+import com.thermora.cli.execution.failure.FailureScope
 import com.thermora.cli.transport.StrictUtf8Encoder
 
 /**
@@ -25,7 +25,8 @@ internal object ResponseJsonObjectValidator {
     fun validate(
         json: String,
         maxBytes: Int =
-            ProtocolJsonFactory.MAX_RESPONSE_JSON_BYTES
+            ProtocolJsonFactory.MAX_RESPONSE_JSON_BYTES,
+        failures: FailureScope = FailureScope()
     ): ResponseEncodeError? {
 
         require(
@@ -41,7 +42,8 @@ internal object ResponseJsonObjectValidator {
 
             val error = validateObject(
                 json = json,
-                maxBytes = maxBytes
+                maxBytes = maxBytes,
+                failures = failures
             )
 
             ensureNotInterrupted()
@@ -58,7 +60,8 @@ internal object ResponseJsonObjectValidator {
 
     private fun validateObject(
         json: String,
-        maxBytes: Int
+        maxBytes: Int,
+        failures: FailureScope
     ): ResponseEncodeError? {
 
         when (
@@ -107,15 +110,18 @@ internal object ResponseJsonObjectValidator {
 
             null
 
-        } catch (_: StreamConstraintsException) {
+        } catch (exception: StreamConstraintsException) {
+            failures.requireRecoveryAllowed(exception)
 
             ResponseEncodeError.RESPONSE_LIMIT_EXCEEDED
 
-        } catch (_: InvalidProtocolJson) {
+        } catch (exception: InvalidProtocolJson) {
+            failures.requireRecoveryAllowed(exception)
 
             ResponseEncodeError.INVALID_RESPONSE
 
-        } catch (_: StreamReadException) {
+        } catch (exception: StreamReadException) {
+            failures.requireRecoveryAllowed(exception)
 
             ResponseEncodeError.INVALID_RESPONSE
         }

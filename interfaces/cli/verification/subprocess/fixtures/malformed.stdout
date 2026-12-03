@@ -1,0 +1,1 @@
+{"protocolVersion":1,"requestId":null,"status":"failure","error":{"stage":"protocol","code":"INVALID_JSON","message":"Invalid request JSON"},"diagnostics":[]}

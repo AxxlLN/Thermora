@@ -12,6 +12,7 @@ import com.thermora.cli.execution.request.RequestPreparationResult
 import com.thermora.cli.execution.request.RequestPreparer
 import com.thermora.cli.execution.response.MachineResponseWriter
 import com.thermora.cli.execution.validation.ValidationExecutor
+import com.thermora.cli.execution.ProcessExecutionPhase
 import com.thermora.cli.protocol.json.JsonDataBuildResult
 import com.thermora.cli.protocol.json.JsonDataBuilder
 import com.thermora.cli.protocol.response.ResponseEnvelope
@@ -26,6 +27,9 @@ import java.io.InputStream
  * A completed validation report is represented as a
  * successful protocol response regardless of whether
  * the model input is physically valid.
+ *
+ * Reports command execution and response lifecycle phases
+ * to the operation owner.
  *
  * Does not execute calculations, encode model output
  * or modify the prepared input.
@@ -44,7 +48,8 @@ internal class ValidateCommandHandler(
     private val validationExecutor: ValidationExecutor =
         ValidationExecutor(),
     private val dataBuilder: JsonDataBuilder =
-        JsonDataBuilder()
+        JsonDataBuilder(),
+    private val onPhaseChanged: (ProcessExecutionPhase) -> Unit = {}
 ) : CommandHandler {
 
     override fun execute(
@@ -55,22 +60,35 @@ internal class ValidateCommandHandler(
             "Unexpected arguments for validate command"
         }
 
+        ensureNotInterrupted()
+
         check(responseWriter.canWriteResponse) {
             "Machine response delivery has already started"
         }
 
-        return when (
+        try {
+
             val preparation = requestPreparer.prepare(input)
-        ) {
 
-            is RequestPreparationResult.Success ->
-                validate(preparation.request)
+            ensureNotInterrupted()
 
-            is RequestPreparationResult.Failure ->
-                writeFailure(
-                    requestId = preparation.requestId,
-                    failure = preparation.error
-                )
+            return when (preparation) {
+
+                is RequestPreparationResult.Success ->
+                    validate(preparation.request)
+
+                is RequestPreparationResult.Failure ->
+                    prepareFailure(
+                        requestId = preparation.requestId,
+                        failure = preparation.error
+                    )
+            }
+
+        } catch (exception: InterruptedException) {
+
+            Thread.currentThread().interrupt()
+
+            throw exception
         }
     }
 
@@ -84,22 +102,34 @@ internal class ValidateCommandHandler(
         request: PreparedRequest<*, *>
     ): CliExitCode {
 
+        enterPhase(
+            ProcessExecutionPhase.COMMAND_EXECUTION
+        )
+
         val report = validationExecutor.execute(request)
 
-        return writeValidationReport(
+        ensureNotInterrupted()
+
+        enterPhase(
+            ProcessExecutionPhase.RESPONSE_PREPARATION
+        )
+
+        return prepareValidationReport(
             request = request,
             report = report
         )
     }
 
     /**
-     * Constructs the validation response data and projects
+     * Constructs validation response data and projects
      * model diagnostics into their approved public form.
      */
-    private fun writeValidationReport(
+    private fun prepareValidationReport(
         request: PreparedRequest<*, *>,
         report: ValidationReport
     ): CliExitCode {
+
+        ensureNotInterrupted()
 
         val descriptor = request.binding.descriptor
 
@@ -126,6 +156,8 @@ internal class ValidateCommandHandler(
             )
         }
 
+        ensureNotInterrupted()
+
         return when (result) {
 
             is JsonDataBuildResult.Success -> {
@@ -135,7 +167,9 @@ internal class ValidateCommandHandler(
                         report.diagnostics
                     )
 
-                responseWriter.write(
+                ensureNotInterrupted()
+
+                deliverResponse(
                     response = ResponseEnvelope.Success(
                         requestId = request.requestId,
                         data = result.json,
@@ -146,7 +180,8 @@ internal class ValidateCommandHandler(
             }
 
             is JsonDataBuildResult.Failure ->
-                writeFailure(
+
+                deliverFailure(
                     requestId = request.requestId,
                     failure = ErrorMapper.fromResponseEncode(
                         result.error
@@ -156,18 +191,91 @@ internal class ValidateCommandHandler(
     }
 
     /**
-     * Delivers a classified protocol failure while
-     * preserving the trusted request identifier.
+     * Prepares a failure response when request preparation
+     * did not produce a valid typed request.
+     *
+     * Command execution is skipped in this case.
      */
-    private fun writeFailure(
+    private fun prepareFailure(
         requestId: String?,
         failure: MappedError
-    ): CliExitCode =
-        responseWriter.write(
+    ): CliExitCode {
+
+        enterPhase(
+            ProcessExecutionPhase.RESPONSE_PREPARATION
+        )
+
+        return deliverFailure(
+            requestId = requestId,
+            failure = failure
+        )
+    }
+
+    /**
+     * Constructs a classified failure response while
+     * preserving the trusted request identifier.
+     *
+     * Response preparation must already have started.
+     */
+    private fun deliverFailure(
+        requestId: String?,
+        failure: MappedError
+    ): CliExitCode {
+
+        ensureNotInterrupted()
+
+        return deliverResponse(
             response = ResponseEnvelope.Failure(
                 requestId = requestId,
                 error = failure.error
             ),
             intendedExit = failure.exitCode
         )
+    }
+
+    /**
+     * Transfers the prepared response to the response writer.
+     *
+     * The writer remains the sole authority on whether
+     * response delivery may safely be attempted.
+     */
+    private fun deliverResponse(
+        response: ResponseEnvelope,
+        intendedExit: CliExitCode
+    ): CliExitCode {
+
+        enterPhase(
+            ProcessExecutionPhase.RESPONSE_DELIVERY
+        )
+
+        return responseWriter.write(
+            response = response,
+            intendedExit = intendedExit
+        )
+    }
+
+    /**
+     * Reports a lifecycle transition and checks whether
+     * execution was interrupted by the callback.
+     */
+    private fun enterPhase(
+        phase: ProcessExecutionPhase
+    ) {
+
+        ensureNotInterrupted()
+
+        onPhaseChanged(phase)
+
+        ensureNotInterrupted()
+    }
+
+    private fun ensureNotInterrupted() {
+
+        if (Thread.currentThread().isInterrupted) {
+
+            throw InterruptedException(
+                "CLI validation was interrupted"
+            )
+        }
+    }
 }

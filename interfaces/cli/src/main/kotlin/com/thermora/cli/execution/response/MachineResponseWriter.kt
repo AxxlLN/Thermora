@@ -1,18 +1,19 @@
 package com.thermora.cli.execution.response
 
 import com.thermora.cli.execution.CliExitCode
+import com.thermora.cli.execution.ensureExecutionNotInterrupted
 import com.thermora.cli.execution.error.ErrorMapper
 import com.thermora.cli.execution.error.MappedError
 import com.thermora.cli.protocol.error.ProtocolErrorStage
-import com.thermora.cli.protocol.response.ResponseEncodeError
+import com.thermora.cli.protocol.json.ResponseEncodeError
 import com.thermora.cli.protocol.response.ResponseEncodeResult
 import com.thermora.cli.protocol.response.ResponseEnvelope
 import com.thermora.cli.protocol.response.StrictJsonResponseEncoder
 import com.thermora.cli.transport.BoundedOutputWriter
 import com.thermora.cli.transport.OutputWriteError
 import com.thermora.cli.transport.OutputWriteResult
+import com.thermora.cli.diagnostics.SafeErrorReporter
 import java.io.OutputStream
-import java.io.PrintStream
 
 /**
  * Delivers at most one machine response for a CLI operation.
@@ -25,27 +26,27 @@ import java.io.PrintStream
  */
 internal class MachineResponseWriter(
     private val output: OutputStream,
-    private val errorOutput: PrintStream,
+    private val errorReporter: SafeErrorReporter,
     private val encoder: StrictJsonResponseEncoder =
         StrictJsonResponseEncoder(),
     private val writer: BoundedOutputWriter =
         BoundedOutputWriter()
 ) {
 
-    private enum class State {
+    private sealed interface State {
 
-        READY,
+        data object Ready : State
 
-        PREPARING,
+        data object Preparing : State
 
-        WRITE_ATTEMPTED,
+        data object WriteAttempted : State
 
-        COMPLETED,
+        data class Completed(val exitCode: CliExitCode) : State
 
-        FAILED
+        data object Failed : State
     }
 
-    private var state = State.READY
+    private var state: State = State.Ready
 
     private var fallbackUsed = false
 
@@ -54,7 +55,10 @@ internal class MachineResponseWriter(
      * prepared by the operation owner.
      */
     val canWriteResponse: Boolean
-        get() = state == State.READY && !fallbackUsed
+        get() = state == State.Ready && !fallbackUsed
+
+    val completedExitCode: CliExitCode?
+        get() = (state as? State.Completed)?.exitCode
 
     /**
      * Encodes and delivers a response.
@@ -82,8 +86,9 @@ internal class MachineResponseWriter(
         intendedExit: CliExitCode
     ): CliExitCode {
 
-        state = State.PREPARING
+        state = State.Preparing
 
+        ensureExecutionNotInterrupted()
         val encoded = encoder.encode(response)
 
         return when (encoded) {
@@ -121,13 +126,14 @@ internal class MachineResponseWriter(
         // Conservatively assume that output I/O may occur.
         // An exception without a typed result must never
         // permit another response attempt.
-        state = State.WRITE_ATTEMPTED
+        state = State.WriteAttempted
 
         return when (val result = writer.write(output, json)) {
 
             is OutputWriteResult.Success -> {
 
-                state = State.COMPLETED
+                ensureExecutionNotInterrupted()
+                state = State.Completed(intendedExit)
 
                 intendedExit
             }
@@ -146,7 +152,7 @@ internal class MachineResponseWriter(
 
                     // The typed result establishes that
                     // no output I/O has occurred.
-                    state = State.PREPARING
+                    state = State.Preparing
 
                     fallback(
                         response = response,
@@ -167,7 +173,7 @@ internal class MachineResponseWriter(
         limitExceeded: Boolean
     ): CliExitCode {
 
-        check(state == State.PREPARING) {
+        check(state == State.Preparing) {
             "Fallback response requires a pre-write failure"
         }
 
@@ -204,9 +210,9 @@ internal class MachineResponseWriter(
         message: String
     ): CliExitCode {
 
-        state = State.FAILED
+        state = State.Failed
 
-        errorOutput.println(message)
+        errorReporter.report(message)
 
         return CliExitCode.INTERNAL_ERROR
     }

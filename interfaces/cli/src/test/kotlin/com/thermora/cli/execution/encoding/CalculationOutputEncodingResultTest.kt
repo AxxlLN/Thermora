@@ -2,7 +2,7 @@ package com.thermora.cli.execution.encoding
 
 import com.thermora.application.ports.codec.SnapshotCodecError
 import com.thermora.application.ports.snapshot.SnapshotPayload
-import com.thermora.cli.protocol.response.ResponseEncodeError
+import com.thermora.cli.protocol.json.ResponseEncodeError
 import com.thermora.cli.testing.TestModelFixture
 import com.thermora.foundation.common.diagnostic.Diagnostic
 import com.thermora.foundation.common.diagnostic.DiagnosticSeverity

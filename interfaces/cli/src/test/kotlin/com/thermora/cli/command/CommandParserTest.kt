@@ -252,6 +252,168 @@ class CommandParserTest {
         )
     }
 
+    @Test
+    fun `unknown command should use fixed public message`() {
+
+        val failure = assertIs<CommandParseResult.Failure>(
+            parser.parse(arrayOf("private-command"))
+        )
+
+        assertEquals(
+            CommandParseError.UNKNOWN_COMMAND,
+            failure.error
+        )
+
+        assertEquals(
+            "Unknown command",
+            failure.message
+        )
+    }
+
+    @Test
+    fun `unknown command should not expose control characters`() {
+
+        val commands = listOf(
+            "private\nmessage",
+            "private\rmessage",
+            "private\tmessage",
+            "private\u0000message",
+            "private\u001B[31mmessage"
+        )
+
+        for (command in commands) {
+
+            val failure = assertIs<CommandParseResult.Failure>(
+                parser.parse(arrayOf(command))
+            )
+
+            assertEquals(
+                CommandParseError.UNKNOWN_COMMAND,
+                failure.error
+            )
+
+            assertEquals(
+                "Unknown command",
+                failure.message
+            )
+        }
+    }
+
+    @Test
+    fun `unknown command should not expose oversized arguments`() {
+
+        val failure = assertIs<CommandParseResult.Failure>(
+            parser.parse(
+                arrayOf("a".repeat(16_384))
+            )
+        )
+
+        assertEquals(
+            CommandParseError.UNKNOWN_COMMAND,
+            failure.error
+        )
+
+        assertEquals(
+            "Unknown command",
+            failure.message
+        )
+    }
+
+    @Test
+    fun `unknown command should not expose additional arguments`() {
+
+        val failure = assertIs<CommandParseResult.Failure>(
+            parser.parse(
+                arrayOf(
+                    "unknown",
+                    "PRIVATE_TOKEN",
+                    "PRIVATE_PASSWORD"
+                )
+            )
+        )
+
+        assertEquals(
+            CommandParseError.UNKNOWN_COMMAND,
+            failure.error
+        )
+
+        assertEquals(
+            "Unknown command",
+            failure.message
+        )
+    }
+
+    @Test
+    fun `invalid model identifier should use fixed public message`() {
+
+        val failure = assertIs<CommandParseResult.Failure>(
+            parser.parse(
+                arrayOf(
+                    "describe-model",
+                    "PRIVATE\nMODEL"
+                )
+            )
+        )
+
+        assertEquals(
+            CommandParseError.INVALID_MODEL_ID,
+            failure.error
+        )
+
+        assertEquals(
+            "Invalid model identifier",
+            failure.message
+        )
+    }
+
+    @Test
+    fun `invalid additional arguments should not be exposed`() {
+
+        val failure = assertIs<CommandParseResult.Failure>(
+            parser.parse(
+                arrayOf(
+                    "calculate",
+                    "PRIVATE_ARGUMENT"
+                )
+            )
+        )
+
+        assertEquals(
+            CommandParseError.INVALID_ARGUMENTS,
+            failure.error
+        )
+
+        assertEquals(
+            "Command 'calculate' does not accept additional arguments",
+            failure.message
+        )
+    }
+
+    @Test
+    fun `invalid schema direction should not be exposed`() {
+
+        val failure = assertIs<CommandParseResult.Failure>(
+            parser.parse(
+                arrayOf(
+                    "describe-model",
+                    "sealed-housing-legacy",
+                    "--schema",
+                    "PRIVATE_DIRECTION"
+                )
+            )
+        )
+
+        assertEquals(
+            CommandParseError.INVALID_ARGUMENTS,
+            failure.error
+        )
+
+        assertEquals(
+            "Schema direction must be 'input' or 'output'",
+            failure.message
+        )
+    }
+
     private fun assertSuccess(
         expected: CommandArguments,
         vararg args: String

@@ -1,9 +1,11 @@
 package com.thermora.cli.protocol.json
 
+import com.thermora.cli.execution.failure.FailureScope
+import com.thermora.cli.execution.ensureExecutionNotInterrupted
+
 import com.fasterxml.jackson.core.JsonGenerator
 import com.fasterxml.jackson.core.exc.StreamConstraintsException
 import com.thermora.cli.protocol.json.ProtocolJsonFactory.MAX_RESPONSE_JSON_BYTES
-import com.thermora.cli.protocol.response.ResponseEncodeError
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -34,7 +36,8 @@ internal sealed interface JsonDataBuildResult {
  * without closing the root object itself.
  */
 internal class JsonDataBuilder(
-    private val maxBytes: Int = MAX_RESPONSE_JSON_BYTES
+    private val maxBytes: Int = MAX_RESPONSE_JSON_BYTES,
+    private val failures: FailureScope = FailureScope()
 ) {
 
     init {
@@ -47,6 +50,7 @@ internal class JsonDataBuilder(
         writeFields: JsonGenerator.() -> Unit
     ): JsonDataBuildResult = try {
 
+        ensureExecutionNotInterrupted()
         val output = BoundedDataOutput(maxBytes)
 
         ProtocolJsonFactory
@@ -58,6 +62,7 @@ internal class JsonDataBuilder(
                 val rootObject = generator.outputContext
 
                 generator.writeFields()
+                ensureExecutionNotInterrupted()
 
                 if (
                     generator.isClosed ||
@@ -69,37 +74,43 @@ internal class JsonDataBuilder(
                 generator.writeEndObject()
             }
 
-        val json = output.json()
+        val json = output.json(failures)
 
         validateObject(json)
+        ensureExecutionNotInterrupted()
 
         JsonDataBuildResult.Success(json)
 
-    } catch (_: DataTooLarge) {
+    } catch (exception: DataTooLarge) {
+        failures.requireRecoveryAllowed(exception)
 
         JsonDataBuildResult.Failure(
             ResponseEncodeError.RESPONSE_TOO_LARGE
         )
 
-    } catch (_: StreamConstraintsException) {
+    } catch (exception: StreamConstraintsException) {
+        failures.requireRecoveryAllowed(exception)
 
         JsonDataBuildResult.Failure(
             ResponseEncodeError.RESPONSE_LIMIT_EXCEEDED
         )
 
-    } catch (_: InvalidProtocolJson) {
+    } catch (exception: InvalidProtocolJson) {
+        failures.requireRecoveryAllowed(exception)
 
         JsonDataBuildResult.Failure(
             ResponseEncodeError.INVALID_RESPONSE
         )
 
-    } catch (_: com.fasterxml.jackson.core.exc.StreamReadException) {
+    } catch (exception: com.fasterxml.jackson.core.exc.StreamReadException) {
+        failures.requireRecoveryAllowed(exception)
 
         JsonDataBuildResult.Failure(
             ResponseEncodeError.INVALID_RESPONSE
         )
 
-    } catch (_: com.fasterxml.jackson.core.exc.StreamWriteException) {
+    } catch (exception: com.fasterxml.jackson.core.exc.StreamWriteException) {
+        failures.requireRecoveryAllowed(exception)
 
         JsonDataBuildResult.Failure(
             ResponseEncodeError.INVALID_RESPONSE
@@ -164,13 +175,14 @@ internal class JsonDataBuilder(
             super.write(source, offset, length)
         }
 
-        fun json(): String = try {
+        fun json(failures: FailureScope): String = try {
             Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
                 .decode(ByteBuffer.wrap(buf, 0, count))
                 .toString()
-        } catch (_: CharacterCodingException) {
+        } catch (exception: CharacterCodingException) {
+            failures.requireRecoveryAllowed(exception)
             throw InvalidProtocolJson()
         }
 

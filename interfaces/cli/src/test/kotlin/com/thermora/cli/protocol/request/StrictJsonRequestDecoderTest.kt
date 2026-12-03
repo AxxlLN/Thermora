@@ -17,6 +17,14 @@ class StrictJsonRequestDecoderTest {
     private val decoder = StrictJsonRequestDecoder()
 
     @Test
+    fun `rejects EOF before the root token`() {
+        for (json in listOf("", " \t\r\n")) {
+            val result = failure(json, INVALID_JSON, id = null)
+            assertEquals("Invalid request JSON", result.error.message)
+        }
+    }
+
+    @Test
     fun `reads the minimal envelope and preserves unnormalized strings`() {
         assertEquals(RequestEnvelope(1, "Req-1", "model", "v1", RequestInput("schema", 1, "{}")), success())
         val json = request(

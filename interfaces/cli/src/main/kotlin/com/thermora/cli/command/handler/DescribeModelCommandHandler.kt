@@ -11,6 +11,7 @@ import com.thermora.cli.execution.error.DispatchFailure
 import com.thermora.cli.execution.error.ErrorMapper
 import com.thermora.cli.execution.error.MappedError
 import com.thermora.cli.execution.response.MachineResponseWriter
+import com.thermora.cli.execution.ensureExecutionNotInterrupted
 import com.thermora.cli.protocol.json.JsonDataBuilder
 import com.thermora.cli.protocol.json.JsonDataBuildResult
 import com.thermora.cli.protocol.json.ModelMetadataJson
@@ -41,6 +42,7 @@ internal class DescribeModelCommandHandler(
             "Unexpected arguments for describe-model command"
         }
 
+        ensureExecutionNotInterrupted()
         val modelId =
             CalculationModelId(arguments.modelId)
 
@@ -81,12 +83,14 @@ internal class DescribeModelCommandHandler(
 
             writeEndObject()
 
+            ensureExecutionNotInterrupted()
             ModelMetadataJson.writeSchemaField(
                 generator = this,
                 fieldName = "inputSchema",
                 schema = binding.inputSchema
             )
 
+            ensureExecutionNotInterrupted()
             ModelMetadataJson.writeSchemaField(
                 generator = this,
                 fieldName = "outputSchema",
@@ -117,16 +121,17 @@ internal class DescribeModelCommandHandler(
 
             is SchemaLoadResult.Success -> {
 
+                val descriptor = binding.descriptor
                 val result = dataBuilder.build {
 
                     writeStringField(
                         "modelId",
-                        binding.descriptor.id.value
+                        descriptor.id.value
                     )
 
                     writeStringField(
                         "modelVersion",
-                        binding.descriptor.version
+                        descriptor.version
                     )
 
                     writeStringField(

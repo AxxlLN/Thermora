@@ -1,5 +1,6 @@
 package com.thermora.cli.execution.response
 
+import com.thermora.cli.diagnostics.SafeErrorReporter
 import com.fasterxml.jackson.core.JsonToken
 import com.thermora.application.ports.codec.SnapshotCodecError
 import com.thermora.application.ports.snapshot.SnapshotPayload
@@ -15,7 +16,7 @@ import com.thermora.cli.protocol.error.ProtocolErrorCode
 import com.thermora.cli.protocol.error.ProtocolErrorStage
 import com.thermora.cli.protocol.json.JsonDataBuilder
 import com.thermora.cli.protocol.json.ProtocolJsonFactory
-import com.thermora.cli.protocol.response.ResponseEncodeError
+import com.thermora.cli.protocol.json.ResponseEncodeError
 import com.thermora.cli.protocol.response.ResponseEnvelope
 import com.thermora.cli.transport.BoundedOutputWriter
 import com.thermora.cli.testing.TestModelFixture
@@ -1731,7 +1732,7 @@ class CalculationResponseMapperTest {
         val stderr = ByteArrayOutputStream()
         val writer = MachineResponseWriter(
             output = stdout,
-            errorOutput = PrintStream(stderr, true, Charsets.UTF_8),
+            errorReporter = SafeErrorReporter(PrintStream(stderr, true, Charsets.UTF_8)),
             writer = BoundedOutputWriter(maxBytes)
         )
         val error = failureResponse(mapped).error

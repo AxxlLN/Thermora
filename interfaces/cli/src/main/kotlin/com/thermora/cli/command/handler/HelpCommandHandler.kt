@@ -3,17 +3,31 @@ package com.thermora.cli.command.handler
 import com.thermora.cli.command.CommandArguments
 import com.thermora.cli.command.CommandHandler
 import com.thermora.cli.execution.CliExitCode
+import com.thermora.cli.execution.failure.FailureScope
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.io.OutputStream
 import java.io.PrintStream
+import java.net.SocketTimeoutException
 
 /**
  * Prints human-readable CLI usage information.
  *
- * Describes supported commands, command arguments,
- * invocation examples, exit codes and JSON transport.
+ * Writes the help text as UTF-8 without retrying
+ * failed or partially completed output operations.
+ *
+ * Preserves interruption semantics and propagates
+ * unexpected exceptions to the process boundary.
+ *
+ * The caller retains ownership of the output stream.
  */
 internal class HelpCommandHandler(
-    private val output: PrintStream
+    private val output: OutputStream,
+    private val failures: FailureScope = FailureScope()
 ) : CommandHandler {
+
+    var completedExitCode: CliExitCode? = null
+        private set
 
     override fun execute(
         arguments: CommandArguments
@@ -23,7 +37,80 @@ internal class HelpCommandHandler(
             "Unexpected arguments for help command"
         }
 
-        output.println(
+        completedExitCode = null
+        ensureNotInterrupted()
+
+        val bytes = HELP_TEXT.toByteArray(
+            Charsets.UTF_8
+        )
+
+        try {
+
+            ensureNotInterrupted()
+
+            output.write(bytes)
+
+            ensureNotInterrupted()
+
+            output.flush()
+
+            ensureNotInterrupted()
+
+            if (output is PrintStream) {
+
+                val failed = output.checkError()
+
+                ensureNotInterrupted()
+
+                if (failed) {
+                    return CliExitCode.INTERNAL_ERROR
+                }
+            }
+
+            ensureNotInterrupted()
+
+            completedExitCode = CliExitCode.SUCCESS
+            return CliExitCode.SUCCESS
+
+        } catch (exception: InterruptedException) {
+
+            Thread.currentThread().interrupt()
+
+            throw exception
+
+        } catch (exception: SocketTimeoutException) {
+            failures.requireRecoveryAllowed(exception)
+
+            ensureNotInterrupted()
+
+            return CliExitCode.INTERNAL_ERROR
+
+        } catch (exception: InterruptedIOException) {
+
+            throw exception
+
+        } catch (exception: IOException) {
+            failures.requireRecoveryAllowed(exception)
+
+            ensureNotInterrupted()
+
+            return CliExitCode.INTERNAL_ERROR
+        }
+    }
+
+    private fun ensureNotInterrupted() {
+
+        if (Thread.currentThread().isInterrupted) {
+
+            throw InterruptedException(
+                "CLI help output was interrupted"
+            )
+        }
+    }
+
+    private companion object {
+
+        val HELP_TEXT =
             """
             Thermora CLI
             Thermal Analysis Engine
@@ -65,13 +152,6 @@ internal class HelpCommandHandler(
               Machine-readable responses are written to stdout.
               Process-level error messages may be written to stderr.
               The help command produces human-readable text.
-            """.trimIndent()
-        )
-
-        return if (output.checkError()) {
-            CliExitCode.INTERNAL_ERROR
-        } else {
-            CliExitCode.SUCCESS
-        }
+            """.trimIndent() + System.lineSeparator()
     }
 }

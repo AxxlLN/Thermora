@@ -11,10 +11,13 @@ import com.thermora.calculation.api.model.CalculationModel
 import com.thermora.calculation.api.model.CalculationOutput
 import com.thermora.calculation.api.validation.ValidationReport
 import com.thermora.cli.binding.ModelBinding
+import com.thermora.cli.execution.failure.FailureScope
 import com.thermora.foundation.common.result.CalculationResult
 import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 
@@ -36,10 +39,11 @@ class CliRuntimeIntegrationTest {
             )?.model
         )
 
-        val result = runtime.core.calculate(
+        val result = runtime.calculations.calculate(
             modelId = model.descriptor.id,
             input = TestInput(21),
-            expectedOutputType = TestOutput::class
+            expectedOutputType = TestOutput::class,
+            failures = FailureScope()
         )
 
         val success = assertIs<
@@ -74,10 +78,11 @@ class CliRuntimeIntegrationTest {
         val calculated = assertIs<
                 CalculationResult.Success<TestOutput>
                 >(
-            runtime.core.calculate(
+            runtime.calculations.calculate(
                 modelId = binding.descriptor.id,
                 input = decoded.value,
-                expectedOutputType = binding.model.outputType
+                expectedOutputType = binding.model.outputType,
+                failures = FailureScope()
             )
         )
 
@@ -101,6 +106,44 @@ class CliRuntimeIntegrationTest {
         assertEquals(1, model.calculationCalls)
     }
 
+    @Test
+    fun `typed runtime calculation preserves original rejection on both model paths`() {
+        for (failInValidation in listOf(false, true)) {
+            for (flagged in listOf(false, true)) {
+                val fatal = LinkageError()
+                var causeReads = 0
+                val original = object : IllegalStateException() {
+                    override val cause: Throwable?
+                        get() {
+                            Thread.interrupted()
+                            return if (++causeReads == 1) fatal else null
+                        }
+                }
+                val throwOriginal = {
+                    if (flagged) Thread.currentThread().interrupt()
+                    throw original
+                }
+                val model = TestModel(
+                    onValidate = { if (failInValidation) throwOriginal() },
+                    onCalculate = { if (!failInValidation) throwOriginal() }
+                )
+                val runtime = CliBootstrap.create(listOf(createBinding(model)))
+                try {
+                    assertSame(original, assertFails {
+                        runtime.calculations.calculate(model.descriptor.id, TestInput(21), TestOutput::class, FailureScope())
+                    })
+                    assertEquals(1, causeReads)
+                    assertEquals(flagged, Thread.currentThread().isInterrupted)
+                    assertEquals(1, model.validationCalls)
+                    assertEquals(if (failInValidation) 0 else 1, model.calculationCalls)
+                } finally {
+                    Thread.interrupted()
+                }
+            }
+        }
+        assertFalse(Thread.currentThread().isInterrupted)
+    }
+
     private fun createBinding(
         model: TestModel
     ): ModelBinding<TestInput, TestOutput> =
@@ -118,8 +161,10 @@ class CliRuntimeIntegrationTest {
         val value: Int
     ) : CalculationOutput
 
-    private class TestModel :
-        CalculationModel<TestInput, TestOutput> {
+    private class TestModel(
+        private val onValidate: () -> Unit = {},
+        private val onCalculate: () -> Unit = {}
+    ) : CalculationModel<TestInput, TestOutput> {
 
         override val descriptor =
             CalculationModelDescriptor(
@@ -144,6 +189,7 @@ class CliRuntimeIntegrationTest {
             input: TestInput
         ): ValidationReport {
             validationCalls++
+            onValidate()
 
             return ValidationReport()
         }
@@ -152,6 +198,7 @@ class CliRuntimeIntegrationTest {
             input: TestInput
         ): CalculationResult<TestOutput> {
             calculationCalls++
+            onCalculate()
 
             return CalculationResult.Success(
                 TestOutput(input.value * 2)

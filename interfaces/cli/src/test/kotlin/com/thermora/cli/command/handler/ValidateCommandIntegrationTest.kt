@@ -1,5 +1,6 @@
 package com.thermora.cli.command.handler
 
+import com.thermora.cli.diagnostics.SafeErrorReporter
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.JsonToken
@@ -1282,10 +1283,11 @@ class ValidateCommandIntegrationTest {
             Charsets.UTF_8
         )
 
+        val errorReporter = SafeErrorReporter(errorOutput)
         val responseWriter =
             MachineResponseWriter(
                 output = output,
-                errorOutput = errorOutput
+                errorReporter = errorReporter
             )
 
         val dispatcher = CommandDispatcher(
@@ -1313,7 +1315,7 @@ class ValidateCommandIntegrationTest {
 
             errorHandler =
                 StandardCommandErrorHandler(
-                    errorOutput
+                    errorReporter
                 )
         )
 

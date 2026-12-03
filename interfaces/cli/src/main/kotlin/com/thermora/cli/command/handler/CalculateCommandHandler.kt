@@ -13,6 +13,8 @@ import com.thermora.cli.execution.request.RequestPreparer
 import com.thermora.cli.execution.response.CalculationResponseMapper
 import com.thermora.cli.execution.response.MachineResponseWriter
 import com.thermora.cli.execution.response.MappedCalculationResponse
+import com.thermora.cli.execution.failure.FailureScope
+import com.thermora.cli.execution.ProcessExecutionPhase
 import java.io.InputStream
 
 /**
@@ -39,7 +41,9 @@ internal class CalculateCommandHandler(
     private val outputEncoder: CalculationOutputEncoder =
         CalculationOutputEncoder(),
     private val responseMapper: CalculationResponseMapper =
-        CalculationResponseMapper()
+        CalculationResponseMapper(),
+    private val failures: FailureScope = FailureScope(),
+    private val onPhaseChanged: (ProcessExecutionPhase) -> Unit = {}
 ) : CommandHandler {
 
     override fun execute(
@@ -61,7 +65,9 @@ internal class CalculateCommandHandler(
 
             val mapped = prepareAndCalculate()
 
-            ensureNotInterrupted()
+            enterPhase(
+                ProcessExecutionPhase.RESPONSE_DELIVERY
+            )
 
             responseWriter.write(
                 response = mapped.response,
@@ -93,12 +99,17 @@ internal class CalculateCommandHandler(
 
                 calculate(prepared.request)
 
-            is RequestPreparationResult.Failure ->
+            is RequestPreparationResult.Failure -> {
+
+                enterPhase(
+                    ProcessExecutionPhase.RESPONSE_PREPARATION
+                )
 
                 responseMapper.mapFailure(
                     requestId = prepared.requestId,
                     failure = prepared.error
                 )
+            }
         }
     }
 
@@ -112,11 +123,17 @@ internal class CalculateCommandHandler(
         request: PreparedRequest<*, *>
     ): MappedCalculationResponse {
 
+        enterPhase(
+            ProcessExecutionPhase.COMMAND_EXECUTION
+        )
+
+        val result = calculationExecutor.execute(request, failures)
+
         ensureNotInterrupted()
 
-        val result = calculationExecutor.execute(request)
-
-        ensureNotInterrupted()
+        enterPhase(
+            ProcessExecutionPhase.RESPONSE_PREPARATION
+        )
 
         return when (result) {
 
@@ -177,5 +194,16 @@ internal class CalculateCommandHandler(
                 "Calculate command execution was interrupted"
             )
         }
+    }
+
+    private fun enterPhase(
+        phase: ProcessExecutionPhase
+    ) {
+
+        ensureNotInterrupted()
+
+        onPhaseChanged(phase)
+
+        ensureNotInterrupted()
     }
 }

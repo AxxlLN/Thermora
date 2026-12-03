@@ -7,6 +7,7 @@ import com.thermora.cli.execution.encoding.CalculationOutputEncodingError
 import com.thermora.cli.execution.encoding.CalculationOutputEncodingResult
 import com.thermora.cli.execution.error.ErrorMapper
 import com.thermora.cli.execution.error.MappedError
+import com.thermora.cli.execution.failure.FailureScope
 import com.thermora.cli.protocol.json.JsonDataBuildResult
 import com.thermora.cli.protocol.json.JsonDataBuilder
 import com.thermora.cli.protocol.json.ResponseJsonObjectValidator
@@ -30,7 +31,8 @@ import com.thermora.foundation.common.diagnostic.Diagnostic
  */
 internal class CalculationResponseMapper(
     private val dataBuilder: JsonDataBuilder =
-        JsonDataBuilder()
+        JsonDataBuilder(),
+    private val failures: FailureScope = FailureScope()
 ) {
 
     /**
@@ -137,7 +139,8 @@ internal class CalculationResponseMapper(
         val payload = result.payload
 
         val payloadError = ResponseJsonObjectValidator.validate(
-            json = payload.content
+            json = payload.content,
+            failures = failures
         )
 
         if (payloadError != null) {

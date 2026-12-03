@@ -15,6 +15,11 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import java.io.InterruptedIOException
+import java.io.UncheckedIOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.CancellationException
+import kotlin.test.assertSame
 
 class HelpCommandHandlerTest {
 
@@ -369,6 +374,467 @@ class HelpCommandHandlerTest {
         assertTrue(output.checkError())
     }
 
+    @Test
+    fun `writes help directly to output stream`() {
+
+        val output = RecordingOutputStream()
+
+        val result = HelpCommandHandler(output)
+            .execute(CommandArguments.Help)
+
+        assertEquals(CliExitCode.SUCCESS, result)
+        assertEquals(executeHelp().output, output.text())
+        assertEquals(1, output.writeCalls)
+        assertEquals(1, output.flushCalls)
+        assertEquals(0, output.closeCalls)
+    }
+
+    @Test
+    fun `returns internal error on direct IOException`() {
+
+        val output = RecordingOutputStream(
+            onWrite = {
+                throw IOException("PRIVATE_WRITE_FAILURE")
+            }
+        )
+
+        val result = HelpCommandHandler(output)
+            .execute(CommandArguments.Help)
+
+        assertEquals(CliExitCode.INTERNAL_ERROR, result)
+        assertEquals(1, output.writeCalls)
+        assertEquals(0, output.flushCalls)
+        assertEquals(0, output.closeCalls)
+        assertEquals("", output.text())
+    }
+
+    @Test
+    fun `returns internal error on flush IOException`() {
+
+        val output = RecordingOutputStream(
+            onFlush = {
+                throw IOException("PRIVATE_FLUSH_FAILURE")
+            }
+        )
+
+        val result = HelpCommandHandler(output)
+            .execute(CommandArguments.Help)
+
+        assertEquals(CliExitCode.INTERNAL_ERROR, result)
+        assertEquals(1, output.writeCalls)
+        assertEquals(1, output.flushCalls)
+        assertEquals(0, output.closeCalls)
+        assertEquals(executeHelp().output, output.text())
+    }
+
+    @Test
+    fun `does not retry partially written help`() {
+
+        val output = RecordingOutputStream(
+            onWrite = { bytes ->
+
+                buffer.write(
+                    bytes,
+                    0,
+                    minOf(5, bytes.size)
+                )
+
+                throw IOException("PRIVATE_PARTIAL_WRITE")
+            }
+        )
+
+        val result = HelpCommandHandler(output)
+            .execute(CommandArguments.Help)
+
+        assertEquals(CliExitCode.INTERNAL_ERROR, result)
+        assertEquals(1, output.writeCalls)
+        assertEquals(0, output.flushCalls)
+        assertEquals(0, output.closeCalls)
+        assertEquals(5, output.buffer.size())
+    }
+
+    @Test
+    fun `returns internal error on socket timeout`() {
+
+        val output = RecordingOutputStream(
+            onWrite = {
+                throw SocketTimeoutException("PRIVATE_TIMEOUT")
+            }
+        )
+
+        val result = HelpCommandHandler(output)
+            .execute(CommandArguments.Help)
+
+        assertEquals(CliExitCode.INTERNAL_ERROR, result)
+        assertEquals(1, output.writeCalls)
+        assertEquals(0, output.flushCalls)
+        assertEquals(0, output.closeCalls)
+    }
+
+    @Test
+    fun `detects swallowed PrintStream flush failure`() {
+
+        val underlying = RecordingOutputStream(
+            onFlush = {
+                throw IOException("PRIVATE_FLUSH_FAILURE")
+            }
+        )
+
+        val output = PrintStream(
+            underlying,
+            false,
+            Charsets.UTF_8
+        )
+
+        val result = HelpCommandHandler(output)
+            .execute(CommandArguments.Help)
+
+        assertEquals(CliExitCode.INTERNAL_ERROR, result)
+        assertEquals(1, underlying.writeCalls)
+        assertTrue(output.checkError())
+        assertEquals(0, underlying.closeCalls)
+    }
+
+    @Test
+    fun `does not close supplied PrintStream`() {
+
+        val underlying = RecordingOutputStream()
+
+        val output = PrintStream(
+            underlying,
+            false,
+            Charsets.UTF_8
+        )
+
+        val result = HelpCommandHandler(output)
+            .execute(CommandArguments.Help)
+
+        assertEquals(CliExitCode.SUCCESS, result)
+        assertEquals(0, underlying.closeCalls)
+    }
+
+    @Test
+    fun `rejects execution when thread is already interrupted`() {
+
+        withInterruptState {
+
+            Thread.currentThread().interrupt()
+
+            val output = RecordingOutputStream()
+
+            assertFailsWith<InterruptedException> {
+
+                HelpCommandHandler(output)
+                    .execute(CommandArguments.Help)
+            }
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals(0, output.writeCalls)
+            assertEquals(0, output.flushCalls)
+            assertEquals(0, output.closeCalls)
+        }
+    }
+
+    @Test
+    fun `detects interruption after writing help`() {
+
+        withInterruptState {
+
+            val output = RecordingOutputStream(
+                onWrite = { bytes ->
+
+                    buffer.write(bytes)
+
+                    Thread.currentThread().interrupt()
+                }
+            )
+
+            assertFailsWith<InterruptedException> {
+
+                HelpCommandHandler(output)
+                    .execute(CommandArguments.Help)
+            }
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals(1, output.writeCalls)
+            assertEquals(0, output.flushCalls)
+            assertEquals(0, output.closeCalls)
+        }
+    }
+
+    @Test
+    fun `detects interruption after flushing help`() {
+
+        withInterruptState {
+
+            val output = RecordingOutputStream(
+                onFlush = {
+                    Thread.currentThread().interrupt()
+                }
+            )
+
+            assertFailsWith<InterruptedException> {
+
+                HelpCommandHandler(output)
+                    .execute(CommandArguments.Help)
+            }
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals(1, output.writeCalls)
+            assertEquals(1, output.flushCalls)
+            assertEquals(0, output.closeCalls)
+        }
+    }
+
+    @Test
+    fun `detects interruption during PrintStream checkError`() {
+
+        withInterruptState {
+
+            val underlying = RecordingOutputStream()
+
+            val output = object : PrintStream(
+                underlying,
+                false,
+                Charsets.UTF_8
+            ) {
+
+                override fun checkError(): Boolean {
+
+                    Thread.currentThread().interrupt()
+
+                    return false
+                }
+            }
+
+            assertFailsWith<InterruptedException> {
+
+                HelpCommandHandler(output)
+                    .execute(CommandArguments.Help)
+            }
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals(1, underlying.writeCalls)
+            assertEquals(0, underlying.closeCalls)
+        }
+    }
+
+    @Test
+    fun `detects InterruptedIOException swallowed by PrintStream`() {
+
+        withInterruptState {
+
+            val underlying = RecordingOutputStream(
+                onWrite = {
+                    throw InterruptedIOException(
+                        "PRIVATE_INTERRUPTION"
+                    )
+                }
+            )
+
+            val output = PrintStream(
+                underlying,
+                false,
+                Charsets.UTF_8
+            )
+
+            assertFailsWith<InterruptedException> {
+
+                HelpCommandHandler(output)
+                    .execute(CommandArguments.Help)
+            }
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals(1, underlying.writeCalls)
+            assertEquals(0, underlying.closeCalls)
+        }
+    }
+
+    @Test
+    fun `propagates direct InterruptedIOException unchanged`() {
+
+        withInterruptState {
+
+            val original = InterruptedIOException(
+                "PRIVATE_INTERRUPTION"
+            )
+
+            val output = RecordingOutputStream(
+                onWrite = {
+                    throw original
+                }
+            )
+
+            val actual =
+                assertFailsWith<InterruptedIOException> {
+
+                    HelpCommandHandler(output)
+                        .execute(CommandArguments.Help)
+                }
+
+            assertSame(original, actual)
+
+            assertFalse(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals(1, output.writeCalls)
+            assertEquals(0, output.flushCalls)
+        }
+    }
+
+    @Test
+    fun `propagates InterruptedIOException from flush unchanged`() {
+
+        withInterruptState {
+
+            val original = InterruptedIOException(
+                "PRIVATE_FLUSH_INTERRUPTION"
+            )
+
+            val output = RecordingOutputStream(
+                onFlush = {
+                    throw original
+                }
+            )
+
+            val actual =
+                assertFailsWith<InterruptedIOException> {
+
+                    HelpCommandHandler(output)
+                        .execute(CommandArguments.Help)
+                }
+
+            assertSame(original, actual)
+
+            assertFalse(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals(1, output.writeCalls)
+            assertEquals(1, output.flushCalls)
+        }
+    }
+
+    @Test
+    fun `restores interrupt flag for InterruptedException`() {
+
+        withInterruptState {
+
+            val original = InterruptedException(
+                "PRIVATE_INTERRUPTION"
+            )
+
+            val output = RecordingOutputStream(
+                onWrite = {
+                    throw original
+                }
+            )
+
+            val actual =
+                assertFailsWith<InterruptedException> {
+
+                    HelpCommandHandler(output)
+                        .execute(CommandArguments.Help)
+                }
+
+            assertSame(original, actual)
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals(1, output.writeCalls)
+            assertEquals(0, output.flushCalls)
+        }
+    }
+
+    @Test
+    fun `prioritizes interruption over ordinary IOException`() {
+
+        withInterruptState {
+
+            val output = RecordingOutputStream(
+                onWrite = {
+
+                    Thread.currentThread().interrupt()
+
+                    throw IOException(
+                        "PRIVATE_WRITE_FAILURE"
+                    )
+                }
+            )
+
+            assertFailsWith<InterruptedException> {
+
+                HelpCommandHandler(output)
+                    .execute(CommandArguments.Help)
+            }
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals(1, output.writeCalls)
+            assertEquals(0, output.flushCalls)
+        }
+    }
+
+    @Test
+    fun `propagates cancellation unchanged`() {
+
+        assertFailurePropagated(
+            CancellationException(
+                "PRIVATE_CANCELLATION"
+            )
+        )
+    }
+
+    @Test
+    fun `propagates unchecked IOException unchanged`() {
+
+        assertFailurePropagated(
+            UncheckedIOException(
+                IOException("PRIVATE_IO_FAILURE")
+            )
+        )
+    }
+
+    @Test
+    fun `propagates unexpected runtime exception unchanged`() {
+
+        assertFailurePropagated(
+            IllegalStateException(
+                "PRIVATE_RUNTIME_FAILURE"
+            )
+        )
+    }
+
+    @Test
+    fun `propagates fatal error unchanged`() {
+
+        assertFailurePropagated(
+            LinkageError(
+                "PRIVATE_FATAL_FAILURE"
+            )
+        )
+    }
+
     private fun executeHelp(): HelpExecutionResult {
 
         val buffer = ByteArrayOutputStream()
@@ -395,4 +861,109 @@ class HelpCommandHandlerTest {
         val exitCode: CliExitCode,
         val output: String
     )
+
+    private inline fun <reified T : Throwable>
+            assertFailurePropagated(
+        original: T
+    ) {
+
+        val output = RecordingOutputStream(
+            onWrite = {
+                throw original
+            }
+        )
+
+        val actual = assertFailsWith<T> {
+
+            HelpCommandHandler(output)
+                .execute(CommandArguments.Help)
+        }
+
+        assertSame(original, actual)
+        assertEquals(1, output.writeCalls)
+        assertEquals(0, output.flushCalls)
+        assertEquals(0, output.closeCalls)
+        assertEquals("", output.text())
+    }
+
+    private inline fun withInterruptState(
+        block: () -> Unit
+    ) {
+
+        val previous = Thread.interrupted()
+
+        try {
+
+            block()
+
+        } finally {
+
+            Thread.interrupted()
+
+            if (previous) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
+    private class RecordingOutputStream(
+        private val onWrite:
+        RecordingOutputStream.(ByteArray) -> Unit = {
+            buffer.write(it)
+        },
+        private val onFlush:
+        RecordingOutputStream.() -> Unit = {}
+    ) : OutputStream() {
+
+        val buffer = ByteArrayOutputStream()
+
+        var writeCalls = 0
+            private set
+
+        var flushCalls = 0
+            private set
+
+        var closeCalls = 0
+            private set
+
+        override fun write(value: Int) {
+
+            write(
+                byteArrayOf(value.toByte()),
+                0,
+                1
+            )
+        }
+
+        override fun write(
+            bytes: ByteArray,
+            offset: Int,
+            length: Int
+        ) {
+
+            writeCalls++
+
+            onWrite(
+                bytes.copyOfRange(
+                    offset,
+                    offset + length
+                )
+            )
+        }
+
+        override fun flush() {
+
+            flushCalls++
+
+            onFlush()
+        }
+
+        override fun close() {
+
+            closeCalls++
+        }
+
+        fun text(): String =
+            buffer.toString(Charsets.UTF_8)
+    }
 }

@@ -6,6 +6,7 @@ import com.thermora.cli.command.CommandHandler
 import com.thermora.cli.execution.CliExitCode
 import com.thermora.cli.execution.error.ErrorMapper
 import com.thermora.cli.execution.response.MachineResponseWriter
+import com.thermora.cli.execution.ensureExecutionNotInterrupted
 import com.thermora.cli.protocol.json.JsonDataBuilder
 import com.thermora.cli.protocol.json.JsonDataBuildResult
 import com.thermora.cli.protocol.json.ModelMetadataJson
@@ -38,6 +39,7 @@ internal class ListModelsCommandHandler(
 
             for (binding in bindings.all()) {
 
+                ensureExecutionNotInterrupted()
                 writeStartObject()
 
                 ModelMetadataJson.writeDescriptorFields(

@@ -217,6 +217,41 @@ class BoundedInputReaderTest {
     }
 
     @Test
+    fun `should preserve the bulk prefix when zero read falls back to EOF`() {
+        val prefix = "abc".encodeToByteArray()
+        var bulkReads = 0
+        var singleReads = 0
+        var closes = 0
+        val stream = object : InputStream() {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                when (++bulkReads) {
+                    1 -> {
+                        assertTrue(length >= prefix.size)
+                        prefix.copyInto(buffer, offset)
+                        prefix.size
+                    }
+                    2 -> 0
+                    else -> error("unexpected bulk read after EOF")
+                }
+
+            override fun read(): Int {
+                assertEquals(2, bulkReads)
+                assertEquals(1, ++singleReads)
+                return -1
+            }
+
+            override fun close() {
+                closes++
+            }
+        }
+
+        assertSuccess(BoundedInputReader().read(stream), "abc")
+        assertEquals(2, bulkReads)
+        assertEquals(1, singleReads)
+        assertEquals(0, closes)
+    }
+
+    @Test
     fun `should reject malformed UTF-8`() {
 
         val stream = ByteArrayInputStream(

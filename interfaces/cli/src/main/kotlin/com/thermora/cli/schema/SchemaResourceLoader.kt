@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonToken
 import com.fasterxml.jackson.core.exc.StreamConstraintsException
 import com.fasterxml.jackson.core.exc.StreamReadException
 import com.thermora.application.ports.snapshot.SnapshotSchema
+import com.thermora.cli.execution.failure.FailureDisposition
+import com.thermora.cli.execution.failure.FailureScope
 import com.thermora.cli.protocol.json.InvalidProtocolJson
 import com.thermora.cli.protocol.json.ProtocolJsonFactory
 import com.thermora.cli.protocol.json.ProtocolJsonReader
@@ -11,6 +13,7 @@ import com.thermora.cli.transport.BoundedInputReader
 import com.thermora.cli.transport.InputReadError
 import com.thermora.cli.transport.InputReadResult
 import java.io.IOException
+import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 
@@ -36,7 +39,8 @@ import java.net.SocketTimeoutException
 internal class SchemaResourceLoader(
     private val source: SchemaResourceSource =
         ClasspathSchemaResourceSource,
-    maxResourceBytes: Int = MAX_RESOURCE_BYTES
+    maxResourceBytes: Int = MAX_RESOURCE_BYTES,
+    private val failures: FailureScope = FailureScope()
 ) {
 
     companion object {
@@ -55,7 +59,8 @@ internal class SchemaResourceLoader(
 
     private val inputReader =
         BoundedInputReader(
-            maxRequestBytes = maxResourceBytes
+            maxRequestBytes = maxResourceBytes,
+            failures = failures
         )
 
     fun load(schema: SnapshotSchema): SchemaLoadResult {
@@ -68,7 +73,7 @@ internal class SchemaResourceLoader(
                     SchemaLoadError.SCHEMA_NOT_REGISTERED
                 )
 
-        val readResult = try {
+        val bytes = try {
 
             val stream = source.open(resourcePath)
                 ?: run {
@@ -79,11 +84,7 @@ internal class SchemaResourceLoader(
                     )
                 }
 
-            stream.use {
-                ensureNotInterrupted()
-
-                inputReader.read(it)
-            }
+            readAndClose(stream)
 
         } catch (exception: InterruptedException) {
 
@@ -91,7 +92,8 @@ internal class SchemaResourceLoader(
 
             throw exception
 
-        } catch (_: SocketTimeoutException) {
+        } catch (exception: SocketTimeoutException) {
+            failures.requireRecoveryAllowed(exception)
 
             ensureNotInterrupted()
 
@@ -103,7 +105,8 @@ internal class SchemaResourceLoader(
 
             throw exception
 
-        } catch (_: IOException) {
+        } catch (exception: IOException) {
+            failures.requireRecoveryAllowed(exception)
 
             ensureNotInterrupted()
 
@@ -114,7 +117,7 @@ internal class SchemaResourceLoader(
 
         ensureNotInterrupted()
 
-        return when (readResult) {
+        return when (val readResult = inputReader.decode(bytes)) {
 
             is InputReadResult.Success ->
                 validate(
@@ -126,6 +129,44 @@ internal class SchemaResourceLoader(
                 failure(
                     mapReadError(readResult.error)
                 )
+        }
+    }
+
+    private fun readAndClose(stream: InputStream): ByteArray? {
+        var primary: Throwable? = null
+        var readRejected = false
+        try {
+            return try {
+                ensureNotInterrupted()
+                inputReader.readBytes(stream)
+            } catch (exception: Exception) {
+                // A recoverable decision remains provisional until cleanup completes.
+                readRejected = failures.decision(exception).disposition == FailureDisposition.REJECTED
+                throw exception
+            }
+        } catch (failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            val interruptedBeforeClose = Thread.currentThread().isInterrupted
+            try {
+                stream.close()
+            } catch (close: Throwable) {
+                val read = primary ?: throw close
+                if (read !== close) {
+                    read.addSuppressed(close)
+                    // A Throwable with suppression disabled silently discards close.
+                    if (read is Exception && !readRejected && read.suppressed.none { it === close }) {
+                        if (close !is Exception ||
+                            failures.decision(close, interruptedBeforeClose).disposition == FailureDisposition.REJECTED
+                        ) {
+                            throw close
+                        }
+                    }
+                }
+            } finally {
+                if (interruptedBeforeClose) Thread.currentThread().interrupt()
+            }
         }
     }
 
@@ -195,19 +236,22 @@ internal class SchemaResourceLoader(
                 SchemaLoadResult.Success(json)
         }
 
-    } catch (_: InvalidProtocolJson) {
+    } catch (exception: InvalidProtocolJson) {
+        failures.requireRecoveryAllowed(exception)
 
         failure(
             SchemaLoadError.INVALID_SCHEMA_JSON
         )
 
-    } catch (_: StreamConstraintsException) {
+    } catch (exception: StreamConstraintsException) {
+        failures.requireRecoveryAllowed(exception)
 
         failure(
             SchemaLoadError.INVALID_SCHEMA_JSON
         )
 
-    } catch (_: StreamReadException) {
+    } catch (exception: StreamReadException) {
+        failures.requireRecoveryAllowed(exception)
 
         failure(
             SchemaLoadError.INVALID_SCHEMA_JSON

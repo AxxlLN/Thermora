@@ -27,6 +27,18 @@ import java.io.InputStream
  * Does not perform physical validation, execute calculations,
  * project diagnostics or write protocol responses.
  *
+ * Reports a trusted request identifier as soon as
+ * protocol decoding establishes it.
+ *
+ * The identifier is reported before model resolution,
+ * input decoding or protocol failure mapping.
+ *
+ * No identifier is reported when transport reading fails
+ * or protocol decoding cannot establish a trusted identifier.
+ *
+ * Exceptions thrown by the identifier callback
+ * are propagated to the caller.
+ *
  * The caller retains ownership of the input stream.
  */
 internal class RequestPreparer(
@@ -34,7 +46,8 @@ internal class RequestPreparer(
     private val inputReader: BoundedInputReader =
         BoundedInputReader(),
     private val requestDecoder: StrictJsonRequestDecoder =
-        StrictJsonRequestDecoder()
+        StrictJsonRequestDecoder(),
+    private val onTrustedRequestId: (String) -> Unit = {}
 ) {
 
     /**
@@ -72,6 +85,22 @@ internal class RequestPreparer(
             val decodeResult = requestDecoder.decode(json)
 
             ensureNotInterrupted()
+
+            val trustedRequestId = when (decodeResult) {
+
+                is RequestDecodeResult.Success ->
+                    decodeResult.request.requestId
+
+                is RequestDecodeResult.Failure ->
+                    decodeResult.requestId
+            }
+
+            if (trustedRequestId != null) {
+
+                onTrustedRequestId(trustedRequestId)
+
+                ensureNotInterrupted()
+            }
 
             val request = when (decodeResult) {
 
@@ -117,10 +146,10 @@ internal class RequestPreparer(
                 DispatchFailure.MODEL_NOT_FOUND
             )
 
-        if (
-            request.modelVersion !=
-            binding.descriptor.version
-        ) {
+        val modelVersion = binding.descriptor.version
+        ensureNotInterrupted()
+
+        if (request.modelVersion != modelVersion) {
             return dispatchFailure(
                 request,
                 DispatchFailure.MODEL_VERSION_MISMATCH
@@ -128,6 +157,7 @@ internal class RequestPreparer(
         }
 
         val schema = binding.inputSchema
+        ensureNotInterrupted()
 
         if (request.input.schemaId != schema.id) {
 

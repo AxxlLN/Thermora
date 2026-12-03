@@ -1,5 +1,6 @@
 package com.thermora.cli.command.handler
 
+import com.thermora.cli.diagnostics.SafeErrorReporter
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonToken
 import com.thermora.cli.binding.DefaultModelBindings
@@ -519,11 +520,11 @@ class ListModelsCommandHandlerTest {
 
         val responseWriter = MachineResponseWriter(
             output = output,
-            errorOutput = PrintStream(
+            errorReporter = SafeErrorReporter(PrintStream(
                 errors,
                 true,
                 Charsets.UTF_8
-            )
+            ))
         )
 
         val handler = ListModelsCommandHandler(

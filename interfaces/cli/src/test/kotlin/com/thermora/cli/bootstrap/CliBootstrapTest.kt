@@ -2,6 +2,9 @@ package com.thermora.cli.bootstrap
 
 import com.thermora.calculation.api.metadata.CalculationModelId
 import com.thermora.cli.binding.DefaultModelBindings
+import com.thermora.cli.binding.ModelBinding
+import com.thermora.cli.execution.calculation.InterruptibleCalculationModel
+import com.thermora.cli.testing.TestModelFixture
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -19,7 +22,7 @@ class CliBootstrapTest {
         assertEquals(6, runtime.bindings.size)
         assertEquals(
             6,
-            runtime.core.availableModels().size
+            runtime.calculations.availableModels().size
         )
     }
 
@@ -31,7 +34,7 @@ class CliBootstrapTest {
             .map { it.descriptor }
 
         val coreDescriptors =
-            runtime.core.availableModels()
+            runtime.calculations.availableModels()
 
         assertEquals(
             bindingDescriptors,
@@ -46,7 +49,7 @@ class CliBootstrapTest {
         for (binding in runtime.bindings.all()) {
             assertEquals(
                 binding.descriptor,
-                runtime.core.findModel(
+                runtime.calculations.findModel(
                     binding.descriptor.id
                 )
             )
@@ -64,7 +67,7 @@ class CliBootstrapTest {
         assertEquals(1, runtime.bindings.size)
         assertEquals(
             1,
-            runtime.core.availableModels().size
+            runtime.calculations.availableModels().size
         )
 
         assertSame(
@@ -76,7 +79,7 @@ class CliBootstrapTest {
 
         assertEquals(
             binding.descriptor,
-            runtime.core.findModel(
+            runtime.calculations.findModel(
                 binding.descriptor.id
             )
         )
@@ -103,6 +106,36 @@ class CliBootstrapTest {
     }
 
     @Test
+    fun `rejects duplicate execution decoration before invoking the model`() {
+        val fixture = TestModelFixture()
+        val decorated = InterruptibleCalculationModel(fixture.model)
+        val decoratedBinding = ModelBinding(decorated, fixture.inputCodec, fixture.outputCodec)
+
+        assertFailsWith<IllegalArgumentException> { InterruptibleCalculationModel(decorated) }
+        assertFailsWith<IllegalArgumentException> { CliBootstrap.create(listOf(decoratedBinding)) }
+        assertFailsWith<IllegalArgumentException> { CliRuntime.create(listOf(decoratedBinding)) }
+
+        assertEquals(0, fixture.model.validateCalls)
+        assertEquals(0, fixture.model.calculateCalls)
+        assertEquals(0, fixture.inputCodec.decodeCalls)
+        assertEquals(0, fixture.outputCodec.encodeCalls)
+
+        for (runtime in listOf(
+            CliBootstrap.create(listOf(fixture.binding)),
+            CliRuntime.create(listOf(fixture.binding))
+        )) {
+            val registered = runtime.bindings.all().single()
+            assertSame(fixture.binding, registered)
+            assertSame(fixture.model, registered.model)
+            assertSame(fixture.inputCodec, registered.inputCodec)
+            assertSame(fixture.outputCodec, registered.outputCodec)
+            assertEquals(fixture.binding.inputSchema, registered.inputSchema)
+            assertEquals(fixture.binding.outputSchema, registered.outputSchema)
+            assertEquals(fixture.binding.descriptor, runtime.calculations.availableModels().single())
+        }
+    }
+
+    @Test
     fun `supports empty runtime configuration`() {
         val runtime = CliBootstrap.create(emptyList())
 
@@ -113,7 +146,7 @@ class CliBootstrapTest {
         )
 
         assertTrue(
-            runtime.core.availableModels().isEmpty()
+            runtime.calculations.availableModels().isEmpty()
         )
     }
 
@@ -141,7 +174,7 @@ class CliBootstrapTest {
         )
 
         assertNull(
-            runtime.core.findModel(unknownId)
+            runtime.calculations.findModel(unknownId)
         )
     }
 
@@ -151,7 +184,7 @@ class CliBootstrapTest {
         val second = CliBootstrap.createDefault()
 
         assertNotSame(first, second)
-        assertNotSame(first.core, second.core)
+        assertNotSame(first.calculations, second.calculations)
         assertNotSame(first.bindings, second.bindings)
 
         for (binding in first.bindings.all()) {

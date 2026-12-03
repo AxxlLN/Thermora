@@ -1,5 +1,6 @@
 package com.thermora.cli.transport
 
+import com.thermora.cli.execution.failure.FailureScope
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.OutputStream
@@ -16,7 +17,8 @@ import java.net.SocketTimeoutException
  */
 internal class BoundedOutputWriter(
     private val maxResponseBytes: Int =
-        TransportLimits.MAX_RESPONSE_BYTES
+        TransportLimits.MAX_RESPONSE_BYTES,
+    private val failures: FailureScope = FailureScope()
 ) {
 
     init {
@@ -98,14 +100,16 @@ internal class BoundedOutputWriter(
         } catch (exception: InterruptedException) {
             Thread.currentThread().interrupt()
             throw exception
-        } catch (_: SocketTimeoutException) {
+        } catch (exception: SocketTimeoutException) {
+            failures.requireRecoveryAllowed(exception)
             ensureNotInterrupted()
             return outputWriteFailed()
         } catch (exception: InterruptedIOException) {
 
             throw exception
 
-        } catch (_: IOException) {
+        } catch (exception: IOException) {
+            failures.requireRecoveryAllowed(exception)
 
             ensureNotInterrupted()
 

@@ -3,6 +3,7 @@ package com.thermora.cli.protocol.request
 import com.fasterxml.jackson.core.JsonToken
 import com.fasterxml.jackson.core.exc.StreamConstraintsException
 import com.fasterxml.jackson.core.exc.StreamReadException
+import com.thermora.cli.execution.failure.FailureScope
 import com.thermora.cli.protocol.ProtocolLimits
 import com.thermora.cli.protocol.ProtocolVersion
 import com.thermora.cli.protocol.error.ProtocolError
@@ -12,7 +13,7 @@ import com.thermora.cli.protocol.json.InvalidProtocolJson
 import com.thermora.cli.protocol.json.ProtocolJsonFactory
 import com.thermora.cli.protocol.json.ProtocolJsonReader
 
-internal class StrictJsonRequestDecoder {
+internal class StrictJsonRequestDecoder(private val failures: FailureScope = FailureScope()) {
     fun decode(json: String): RequestDecodeResult = try {
         ProtocolJsonFactory.createParser(json).use { parser ->
             val reader = ProtocolJsonReader(parser, json)
@@ -28,11 +29,14 @@ internal class StrictJsonRequestDecoder {
             if (reader.nextToken() != null) throw InvalidProtocolJson()
             request?.finish(json) ?: invalidRequest(null)
         }
-    } catch (_: StreamReadException) {
+    } catch (exception: StreamReadException) {
+        failures.requireRecoveryAllowed(exception)
         invalidJson()
-    } catch (_: StreamConstraintsException) {
+    } catch (exception: StreamConstraintsException) {
+        failures.requireRecoveryAllowed(exception)
         invalidJson()
-    } catch (_: InvalidProtocolJson) {
+    } catch (exception: InvalidProtocolJson) {
+        failures.requireRecoveryAllowed(exception)
         invalidJson()
     } catch (exception: InterruptedException) {
         Thread.currentThread().interrupt()

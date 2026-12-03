@@ -1,5 +1,6 @@
 package com.thermora.cli.command.handler
 
+import com.thermora.cli.diagnostics.SafeErrorReporter
 import com.thermora.application.ports.codec.SnapshotCodecError
 import com.thermora.application.ports.codec.SnapshotCodecResult
 import com.thermora.calculation.api.validation.ValidationReport
@@ -25,6 +26,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.assertSame
 import kotlin.test.assertFailsWith
+import com.thermora.cli.process.ProcessExecutionContext
+import com.thermora.cli.execution.ProcessExecutionPhase
+import com.thermora.cli.process.ProcessOutputMode
 
 class ValidateCommandHandlerTest {
 
@@ -774,7 +778,7 @@ class ValidateCommandHandlerTest {
 
         assertEquals(
             "Failed to write response to output stream" +
-                    System.lineSeparator(),
+                    "\n",
             fixture.stderr()
         )
 
@@ -1104,6 +1108,500 @@ class ValidateCommandHandlerTest {
     }
 
     // ---------------------------------------------------------
+// VH-19: Process lifecycle integration
+// ---------------------------------------------------------
+
+    @Test
+    fun `reports successful validation phases in order`() {
+
+        val fixture = Fixture()
+
+        assertEquals(
+            CliExitCode.SUCCESS,
+            fixture.execute()
+        )
+
+        assertEquals(
+            listOf(
+                ProcessExecutionPhase.COMMAND_EXECUTION,
+                ProcessExecutionPhase.RESPONSE_PREPARATION,
+                ProcessExecutionPhase.RESPONSE_DELIVERY
+            ),
+            fixture.phases
+        )
+
+        assertValidationOnly(fixture.modelFixture)
+    }
+
+    @Test
+    fun `reports normal phases for physically invalid input`() {
+
+        val fixture = Fixture(
+            modelFixture = TestModelFixture(
+                validate = {
+                    ValidationReport.of(
+                        Diagnostic(
+                            code = "OUT_OF_RANGE",
+                            message = "Private diagnostic",
+                            severity = DiagnosticSeverity.ERROR
+                        )
+                    )
+                }
+            )
+        )
+
+        assertEquals(
+            CliExitCode.SUCCESS,
+            fixture.execute()
+        )
+
+        assertTrue(
+            fixture.stdout().contains("\"isValid\":false")
+        )
+
+        assertEquals(
+            listOf(
+                ProcessExecutionPhase.COMMAND_EXECUTION,
+                ProcessExecutionPhase.RESPONSE_PREPARATION,
+                ProcessExecutionPhase.RESPONSE_DELIVERY
+            ),
+            fixture.phases
+        )
+
+        assertValidationOnly(fixture.modelFixture)
+    }
+
+    @Test
+    fun `skips command execution phase for empty request`() {
+
+        val fixture = Fixture(json = "")
+
+        assertEquals(
+            CliExitCode.INVALID_REQUEST,
+            fixture.execute()
+        )
+
+        assertEquals(
+            listOf(
+                ProcessExecutionPhase.RESPONSE_PREPARATION,
+                ProcessExecutionPhase.RESPONSE_DELIVERY
+            ),
+            fixture.phases
+        )
+
+        assertNoValidation(fixture.modelFixture)
+    }
+
+    @Test
+    fun `skips command execution phase for unknown model`() {
+
+        val fixture = Fixture(
+            json = request(modelId = "unknown-model")
+        )
+
+        assertEquals(
+            CliExitCode.INVALID_REQUEST,
+            fixture.execute()
+        )
+
+        assertEquals(
+            listOf(
+                ProcessExecutionPhase.RESPONSE_PREPARATION,
+                ProcessExecutionPhase.RESPONSE_DELIVERY
+            ),
+            fixture.phases
+        )
+
+        assertNoValidation(fixture.modelFixture)
+    }
+
+    @Test
+    fun `reports response preparation only once after data failure`() {
+
+        val fixture = Fixture(
+            dataBuilder = JsonDataBuilder(maxBytes = 1)
+        )
+
+        assertEquals(
+            CliExitCode.INTERNAL_ERROR,
+            fixture.execute()
+        )
+
+        assertEquals(
+            listOf(
+                ProcessExecutionPhase.COMMAND_EXECUTION,
+                ProcessExecutionPhase.RESPONSE_PREPARATION,
+                ProcessExecutionPhase.RESPONSE_DELIVERY
+            ),
+            fixture.phases
+        )
+
+        assertTrue(
+            fixture.stdout().contains(
+                "\"code\":\"RESPONSE_TOO_LARGE\""
+            )
+        )
+
+        assertValidationOnly(fixture.modelFixture)
+    }
+
+    @Test
+    fun `preserves trusted identifier across execution phases`() {
+
+        val context = ProcessExecutionContext().apply {
+
+            selectOutputMode(ProcessOutputMode.MACHINE)
+
+            enterPhase(
+                ProcessExecutionPhase.REQUEST_PREPARATION
+            )
+        }
+
+        val fixture = Fixture(
+            onTrustedRequestId =
+                context::acceptTrustedRequestId,
+            onPhaseChanged = { phase ->
+
+                assertEquals(
+                    TestModelFixture.REQUEST_ID,
+                    context.trustedRequestId
+                )
+
+                context.enterPhase(phase)
+            }
+        )
+
+        assertEquals(
+            CliExitCode.SUCCESS,
+            fixture.execute()
+        )
+
+        assertEquals(
+            TestModelFixture.REQUEST_ID,
+            context.trustedRequestId
+        )
+
+        assertEquals(
+            ProcessExecutionPhase.RESPONSE_DELIVERY,
+            context.phase
+        )
+
+        assertValidationOnly(fixture.modelFixture)
+    }
+
+    @Test
+    fun `does not report phases after unexpected model exception`() {
+
+        val original =
+            IllegalStateException("PRIVATE_MODEL_FAILURE")
+
+        val fixture = Fixture(
+            modelFixture = TestModelFixture(
+                validate = {
+                    throw original
+                }
+            )
+        )
+
+        val actual = assertFailsWith<IllegalStateException> {
+            fixture.execute()
+        }
+
+        assertSame(original, actual)
+
+        assertEquals(
+            listOf(ProcessExecutionPhase.COMMAND_EXECUTION),
+            fixture.phases
+        )
+
+        assertEquals("", fixture.stdout())
+        assertEquals("", fixture.stderr())
+
+        assertTrue(
+            fixture.responseWriter.canWriteResponse
+        )
+
+        assertValidationOnly(fixture.modelFixture)
+    }
+
+    @Test
+    fun `does not report phases for incompatible arguments`() {
+
+        val fixture = Fixture()
+
+        assertFailsWith<IllegalStateException> {
+
+            fixture.handler.execute(
+                CommandArguments.Calculate
+            )
+        }
+
+        assertTrue(fixture.phases.isEmpty())
+
+        assertEquals(
+            0,
+            fixture.modelFixture.inputCodec.decodeCalls
+        )
+
+        assertNoValidation(fixture.modelFixture)
+    }
+
+// ---------------------------------------------------------
+// VH-20: Lifecycle interruption
+// ---------------------------------------------------------
+
+    @Test
+    fun `does not prepare request when thread is already interrupted`() {
+
+        withPreservedInterruptState {
+
+            val fixture = Fixture()
+
+            Thread.currentThread().interrupt()
+
+            assertFailsWith<InterruptedException> {
+                fixture.execute()
+            }
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertTrue(fixture.phases.isEmpty())
+
+            assertEquals(
+                0,
+                fixture.modelFixture.inputCodec.decodeCalls
+            )
+
+            assertNoValidation(fixture.modelFixture)
+
+            assertEquals("", fixture.stdout())
+            assertEquals("", fixture.stderr())
+
+            assertTrue(
+                fixture.responseWriter.canWriteResponse
+            )
+        }
+    }
+
+    @Test
+    fun `does not validate after execution phase callback interrupts thread`() {
+
+        assertInterruptedAtPhase(
+            phase = ProcessExecutionPhase.COMMAND_EXECUTION,
+            expectedValidationCalls = 0
+        )
+    }
+
+    @Test
+    fun `does not prepare response after preparation callback interrupts thread`() {
+
+        assertInterruptedAtPhase(
+            phase = ProcessExecutionPhase.RESPONSE_PREPARATION,
+            expectedValidationCalls = 1
+        )
+    }
+
+    @Test
+    fun `does not deliver response after delivery callback interrupts thread`() {
+
+        assertInterruptedAtPhase(
+            phase = ProcessExecutionPhase.RESPONSE_DELIVERY,
+            expectedValidationCalls = 1
+        )
+    }
+
+    @Test
+    fun `restores interrupt flag when phase callback throws InterruptedException`() {
+
+        withPreservedInterruptState {
+
+            val original =
+                InterruptedException("PRIVATE_INTERRUPTION")
+
+            val fixture = Fixture(
+                onPhaseChanged = {
+                    throw original
+                }
+            )
+
+            val actual = assertFailsWith<InterruptedException> {
+                fixture.execute()
+            }
+
+            assertSame(original, actual)
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals("", fixture.stdout())
+            assertEquals("", fixture.stderr())
+
+            assertNoValidation(fixture.modelFixture)
+
+            assertTrue(
+                fixture.responseWriter.canWriteResponse
+            )
+        }
+    }
+
+// ---------------------------------------------------------
+// VH-21: Lifecycle callback exception propagation
+// ---------------------------------------------------------
+
+    @Test
+    fun `propagates unexpected phase callback exception unchanged`() {
+
+        val original =
+            IllegalStateException("PRIVATE_PHASE_FAILURE")
+
+        val fixture = Fixture(
+            onPhaseChanged = { phase ->
+
+                if (
+                    phase ==
+                    ProcessExecutionPhase.RESPONSE_PREPARATION
+                ) {
+                    throw original
+                }
+            }
+        )
+
+        val actual = assertFailsWith<IllegalStateException> {
+            fixture.execute()
+        }
+
+        assertSame(original, actual)
+
+        assertEquals(
+            listOf(
+                ProcessExecutionPhase.COMMAND_EXECUTION,
+                ProcessExecutionPhase.RESPONSE_PREPARATION
+            ),
+            fixture.phases
+        )
+
+        assertEquals("", fixture.stdout())
+        assertEquals("", fixture.stderr())
+
+        assertTrue(
+            fixture.responseWriter.canWriteResponse
+        )
+
+        assertValidationOnly(fixture.modelFixture)
+    }
+
+    @Test
+    fun `propagates phase callback cancellation unchanged`() {
+
+        val original =
+            CancellationException("PRIVATE_CANCELLATION")
+
+        val fixture = Fixture(
+            onPhaseChanged = {
+                throw original
+            }
+        )
+
+        val actual = assertFailsWith<CancellationException> {
+            fixture.execute()
+        }
+
+        assertSame(original, actual)
+
+        assertEquals("", fixture.stdout())
+        assertEquals("", fixture.stderr())
+
+        assertNoValidation(fixture.modelFixture)
+
+        assertTrue(
+            fixture.responseWriter.canWriteResponse
+        )
+    }
+
+    @Test
+    fun `propagates fatal phase callback error unchanged`() {
+
+        val original =
+            LinkageError("PRIVATE_FATAL_FAILURE")
+
+        val fixture = Fixture(
+            onPhaseChanged = {
+                throw original
+            }
+        )
+
+        val actual = assertFailsWith<LinkageError> {
+            fixture.execute()
+        }
+
+        assertSame(original, actual)
+
+        assertEquals("", fixture.stdout())
+        assertEquals("", fixture.stderr())
+
+        assertNoValidation(fixture.modelFixture)
+
+        assertTrue(
+            fixture.responseWriter.canWriteResponse
+        )
+    }
+
+    private fun assertInterruptedAtPhase(
+        phase: ProcessExecutionPhase,
+        expectedValidationCalls: Int
+    ) {
+
+        withPreservedInterruptState {
+
+            val fixture = Fixture(
+                onPhaseChanged = { current ->
+
+                    if (current == phase) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
+            )
+
+            assertFailsWith<InterruptedException> {
+                fixture.execute()
+            }
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals(
+                phase,
+                fixture.phases.last()
+            )
+
+            assertEquals(
+                1,
+                fixture.modelFixture.inputCodec.decodeCalls
+            )
+
+            assertEquals(
+                expectedValidationCalls,
+                fixture.modelFixture.model.validateCalls
+            )
+
+            assertNoCalculationOrEncoding(
+                fixture.modelFixture
+            )
+
+            assertEquals("", fixture.stdout())
+            assertEquals("", fixture.stderr())
+
+            assertTrue(
+                fixture.responseWriter.canWriteResponse
+            )
+        }
+    }
+
+    // ---------------------------------------------------------
     // Assertion helpers
     // ---------------------------------------------------------
 
@@ -1295,28 +1793,40 @@ class ValidateCommandHandlerTest {
         private val output: OutputStream =
             ByteArrayOutputStream(),
         dataBuilder: JsonDataBuilder =
-            JsonDataBuilder()
+            JsonDataBuilder(),
+        onPhaseChanged: (ProcessExecutionPhase) -> Unit = {},
+        onTrustedRequestId: (String) -> Unit = {}
     ) {
 
         private val errors =
             ByteArrayOutputStream()
 
+        val phases =
+            mutableListOf<ProcessExecutionPhase>()
+
         val responseWriter = MachineResponseWriter(
             output = output,
-            errorOutput = PrintStream(
+            errorReporter = SafeErrorReporter(PrintStream(
                 errors,
                 true,
                 Charsets.UTF_8
-            )
+            ))
         )
 
         val handler = ValidateCommandHandler(
             input = input,
             requestPreparer = RequestPreparer(
-                bindings = modelFixture.registry
+                bindings = modelFixture.registry,
+                onTrustedRequestId = onTrustedRequestId
             ),
             responseWriter = responseWriter,
-            dataBuilder = dataBuilder
+            dataBuilder = dataBuilder,
+            onPhaseChanged = { phase ->
+
+                phases.add(phase)
+
+                onPhaseChanged(phase)
+            }
         )
 
         fun execute(): CliExitCode =

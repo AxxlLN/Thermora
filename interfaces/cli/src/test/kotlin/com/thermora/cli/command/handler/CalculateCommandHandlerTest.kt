@@ -1,5 +1,6 @@
 package com.thermora.cli.command.handler
 
+import com.thermora.cli.diagnostics.SafeErrorReporter
 import com.fasterxml.jackson.core.JsonToken
 import com.thermora.application.core.ThermoraCoreFactory
 import com.thermora.application.ports.codec.SnapshotCodecError
@@ -1613,7 +1614,7 @@ class CalculateCommandHandlerTest {
 
         val writer = MachineResponseWriter(
             output = destination ?: output,
-            errorOutput = errorOutput
+            errorReporter = SafeErrorReporter(errorOutput)
         )
 
         private val core = ThermoraCoreFactory.create(

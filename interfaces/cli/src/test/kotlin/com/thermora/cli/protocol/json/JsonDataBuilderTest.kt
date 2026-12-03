@@ -1,6 +1,5 @@
 package com.thermora.cli.protocol.json
 
-import com.thermora.cli.protocol.response.ResponseEncodeError
 import java.util.concurrent.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals

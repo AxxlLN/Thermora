@@ -1,27 +1,33 @@
 package com.thermora.cli.bootstrap
 
-import com.thermora.application.core.ThermoraCore
 import com.thermora.application.core.ThermoraCoreFactory
 import com.thermora.cli.binding.DefaultModelBindings
 import com.thermora.cli.binding.ModelBinding
 import com.thermora.cli.binding.ModelBindingRegistry
+import com.thermora.cli.execution.calculation.CalculationExecutor
+import com.thermora.cli.execution.calculation.InterruptibleCalculationModel
 
-/**
- * Runtime configuration of the Thermora CLI.
- *
- * Contains the calculation core and its corresponding
- * model binding registry.
- */
-internal class CliRuntime(
-    val core: ThermoraCore,
+/** Keeps registered model bindings and their interruption-aware calculation entry point together. */
+internal class CliRuntime private constructor(
     val bindings: ModelBindingRegistry
-)
+) {
+    val calculations = CalculationExecutor(
+        ThermoraCoreFactory.create(
+            bindings.all().map { InterruptibleCalculationModel(it.model) }
+        )
+    )
+
+    companion object {
+        fun create(bindings: Collection<ModelBinding<*, *>>): CliRuntime =
+            CliRuntime(ModelBindingRegistry(bindings))
+    }
+}
 
 /**
  * Composition root for the Thermora CLI.
  *
  * Ensures that the calculation core and the binding registry
- * operate on the same calculation model instances.
+ * operate on the same underlying calculation models.
  */
 internal object CliBootstrap {
 
@@ -36,19 +42,6 @@ internal object CliBootstrap {
      *
      * Supports custom configurations and isolated testing.
      */
-    fun create(
-        bindings: Collection<ModelBinding<*, *>>
-    ): CliRuntime {
-
-        val registry = ModelBindingRegistry(bindings)
-
-        val core = ThermoraCoreFactory.create(
-            registry.all().map { it.model }
-        )
-
-        return CliRuntime(
-            core = core,
-            bindings = registry
-        )
-    }
+    fun create(bindings: Collection<ModelBinding<*, *>>): CliRuntime =
+        CliRuntime.create(bindings)
 }

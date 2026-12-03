@@ -6,9 +6,10 @@ import com.thermora.application.ports.snapshot.SnapshotPayload
 import com.thermora.calculation.api.model.CalculationInput
 import com.thermora.calculation.api.model.CalculationOutput
 import com.thermora.cli.execution.calculation.CalculationExecutionResult
+import com.thermora.cli.execution.failure.FailureScope
 import com.thermora.cli.protocol.json.ProtocolJsonFactory
 import com.thermora.cli.protocol.json.ResponseJsonObjectValidator
-import com.thermora.cli.protocol.response.ResponseEncodeError
+import com.thermora.cli.protocol.json.ResponseEncodeError
 import com.thermora.foundation.common.diagnostic.Diagnostic
 
 /**
@@ -29,7 +30,8 @@ import com.thermora.foundation.common.diagnostic.Diagnostic
  */
 internal class CalculationOutputEncoder(
     private val maxBytes: Int =
-        ProtocolJsonFactory.MAX_RESPONSE_JSON_BYTES
+        ProtocolJsonFactory.MAX_RESPONSE_JSON_BYTES,
+    private val failures: FailureScope = FailureScope()
 ) {
 
     init {
@@ -85,6 +87,7 @@ internal class CalculationOutputEncoder(
         val codec = binding.outputCodec
         val expectedSchema = binding.outputSchema
 
+        ensureNotInterrupted()
         val encoded = codec.encode(result.output)
 
         ensureNotInterrupted()
@@ -140,7 +143,8 @@ internal class CalculationOutputEncoder(
 
         val jsonError = ResponseJsonObjectValidator.validate(
             json = payload.content,
-            maxBytes = maxBytes
+            maxBytes = maxBytes,
+            failures = failures
         )
 
         if (jsonError != null) {

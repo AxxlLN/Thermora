@@ -1,10 +1,13 @@
 package com.thermora.cli.execution.calculation
 
 import com.thermora.application.core.ThermoraCore
+import com.thermora.calculation.api.metadata.CalculationModelId
 import com.thermora.calculation.api.model.CalculationInput
 import com.thermora.calculation.api.model.CalculationOutput
+import com.thermora.cli.execution.failure.FailureScope
 import com.thermora.cli.execution.request.PreparedRequest
 import com.thermora.foundation.common.result.CalculationResult
+import kotlin.reflect.KClass
 
 /**
  * Executes prepared calculation requests through Thermora Core.
@@ -23,33 +26,37 @@ import com.thermora.foundation.common.result.CalculationResult
  * Unexpected exceptions and cancellation are propagated
  * to the operation owner.
  */
-internal class CalculationExecutor(
-    private val core: ThermoraCore
-) {
+internal class CalculationExecutor(private val core: ThermoraCore) {
 
-    /**
-     * Executes a prepared calculation request.
-     */
+    fun availableModels() = core.availableModels()
+
+    fun findModel(modelId: CalculationModelId) = core.findModel(modelId)
+
+    fun <O : CalculationOutput> calculate(
+        modelId: CalculationModelId,
+        input: CalculationInput,
+        expectedOutputType: KClass<O>,
+        failures: FailureScope
+    ): CalculationResult<O> = interruptibly {
+        core.calculateWithFailureScope(modelId, input, expectedOutputType, failures)
+    }
+
+    /** Executes a prepared calculation request. */
     fun execute(
-        request: PreparedRequest<*, *>
-    ): CalculationExecutionResult {
+        request: PreparedRequest<*, *>,
+        failures: FailureScope = FailureScope()
+    ): CalculationExecutionResult = interruptibly {
+        executeTyped(request, failures)
+    }
 
-        return try {
-
-            ensureNotInterrupted()
-
-            val result = executeTyped(request)
-
-            ensureNotInterrupted()
-
-            result
-
-        } catch (exception: InterruptedException) {
-
-            Thread.currentThread().interrupt()
-
-            throw exception
-        }
+    private inline fun <T> interruptibly(operation: () -> T): T = try {
+        ensureNotInterrupted()
+        val result = operation()
+        ensureNotInterrupted()
+        result
+    } catch (exception: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw exception
     }
 
     /**
@@ -60,15 +67,20 @@ internal class CalculationExecutor(
             I : CalculationInput,
             O : CalculationOutput
             > executeTyped(
-        request: PreparedRequest<I, O>
+        request: PreparedRequest<I, O>,
+        failures: FailureScope
     ): CalculationExecutionResult {
 
         val binding = request.binding
+        val modelId = binding.descriptor.id
+        ensureNotInterrupted()
+        val outputType = binding.model.outputType
 
-        val result = core.calculate(
-            modelId = binding.descriptor.id,
+        val result = calculate(
+            modelId = modelId,
             input = request.input,
-            expectedOutputType = binding.model.outputType
+            expectedOutputType = outputType,
+            failures = failures
         )
 
         return when (result) {

@@ -1,5 +1,6 @@
 package com.thermora.cli.command.handler
 
+import com.thermora.cli.diagnostics.SafeErrorReporter
 import com.fasterxml.jackson.core.JsonFactory
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.core.JsonToken
@@ -17,10 +18,10 @@ import com.thermora.cli.command.CommandHandler
 import com.thermora.cli.command.CommandParser
 import com.thermora.cli.diagnostics.StandardCommandErrorHandler
 import com.thermora.cli.execution.CliExitCode
-import com.thermora.cli.execution.calculation.CalculationExecutor
 import com.thermora.cli.execution.request.RequestPreparer
 import com.thermora.cli.execution.response.MachineResponseWriter
 import com.thermora.cli.testing.CalculationFixtures
+import com.thermora.cli.execution.failure.FailureScope
 import com.thermora.foundation.common.result.CalculationResult
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -739,10 +740,11 @@ class CalculateCommandIntegrationTest {
         val referenceResult = assertIs<
                 CalculationResult.Success<O>
                 >(
-            runtime.core.calculate(
+            runtime.calculations.calculate(
                 modelId = binding.descriptor.id,
                 input = decodedInput,
-                expectedOutputType = binding.model.outputType
+                expectedOutputType = binding.model.outputType,
+                failures = FailureScope()
             )
         )
 
@@ -1161,9 +1163,10 @@ class CalculateCommandIntegrationTest {
             Charsets.UTF_8
         ).use { errorOutput ->
 
+            val errorReporter = SafeErrorReporter(errorOutput)
             val writer = MachineResponseWriter(
                 output = stdout,
-                errorOutput = errorOutput
+                errorReporter = errorReporter
             )
 
             val dispatcher = CommandDispatcher(
@@ -1183,9 +1186,7 @@ class CalculateCommandIntegrationTest {
                                                 runtime.bindings
                                         ),
                                     calculationExecutor =
-                                        CalculationExecutor(
-                                            core = runtime.core
-                                        ),
+                                        runtime.calculations,
                                     responseWriter = writer
                                 ).execute(arguments)
                             }
@@ -1193,7 +1194,7 @@ class CalculateCommandIntegrationTest {
 
                 errorHandler =
                     StandardCommandErrorHandler(
-                        errorOutput
+                        errorReporter
                     )
             )
 

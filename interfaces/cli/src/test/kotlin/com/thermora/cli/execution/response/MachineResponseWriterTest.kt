@@ -1,5 +1,6 @@
 package com.thermora.cli.execution.response
 
+import com.thermora.cli.diagnostics.SafeErrorReporter
 import com.thermora.cli.execution.CliExitCode
 import com.thermora.cli.execution.error.ErrorMapper
 import com.thermora.cli.protocol.response.ResponseEnvelope
@@ -18,6 +19,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import java.io.UncheckedIOException
 
 class MachineResponseWriterTest {
 
@@ -266,7 +268,7 @@ class MachineResponseWriterTest {
 
         assertEquals(
             "Failed to prepare a response" +
-                    System.lineSeparator(),
+                    "\n",
             fixture.stderr()
         )
 
@@ -290,7 +292,7 @@ class MachineResponseWriterTest {
 
         assertEquals(
             "Failed to prepare a response" +
-                    System.lineSeparator(),
+                    "\n",
             fixture.stderr()
         )
 
@@ -542,11 +544,11 @@ class MachineResponseWriterTest {
 
         val writer = MachineResponseWriter(
             output = output,
-            errorOutput = PrintStream(
+            errorReporter = SafeErrorReporter(PrintStream(
                 errorOutput,
                 true,
                 Charsets.UTF_8
-            )
+            ))
         )
 
         val result = writer.write(
@@ -609,6 +611,287 @@ class MachineResponseWriterTest {
         assertEquals(original, fixture.stdout())
     }
 
+    // MRW-21
+
+    @Test
+    fun `preserves internal exit when both output streams fail`() {
+
+        val output = RecordingOutputStream(
+            onWrite = {
+                throw IOException("PRIVATE_STDOUT")
+            }
+        )
+
+        val errorOutput = RecordingOutputStream(
+            onWrite = {
+                throw IOException("PRIVATE_STDERR")
+            }
+        )
+
+        val writer = MachineResponseWriter(
+            output = output,
+            errorReporter = SafeErrorReporter(errorOutput)
+        )
+
+        val result = writer.write(
+            success(),
+            CliExitCode.SUCCESS
+        )
+
+        assertEquals(CliExitCode.INTERNAL_ERROR, result)
+        assertEquals(1, output.writeAttempts)
+        assertEquals(1, errorOutput.writeAttempts)
+        assertEquals(0, errorOutput.flushAttempts)
+        assertFalse(writer.canWriteResponse)
+    }
+
+// MRW-22
+
+    @Test
+    fun `handles unchecked stderr IOException`() {
+
+        assertSecondaryFailureHandled(
+            UncheckedIOException(
+                IOException("PRIVATE_STDERR")
+            )
+        )
+    }
+
+// MRW-23
+
+    @Test
+    fun `handles unexpected stderr runtime exception`() {
+
+        assertSecondaryFailureHandled(
+            IllegalStateException("PRIVATE_STDERR")
+        )
+    }
+
+// MRW-24
+
+    @Test
+    fun `handles stderr flush failure without retry`() {
+
+        val output = RecordingOutputStream(
+            onWrite = {
+                throw IOException("PRIVATE_STDOUT")
+            }
+        )
+
+        val errorOutput = RecordingOutputStream(
+            onFlush = {
+                throw IOException("PRIVATE_FLUSH")
+            }
+        )
+
+        val writer = MachineResponseWriter(
+            output = output,
+            errorReporter = SafeErrorReporter(errorOutput)
+        )
+
+        val result = writer.write(
+            success(),
+            CliExitCode.SUCCESS
+        )
+
+        assertEquals(CliExitCode.INTERNAL_ERROR, result)
+        assertEquals(1, output.writeAttempts)
+        assertEquals(1, errorOutput.writeAttempts)
+        assertEquals(1, errorOutput.flushAttempts)
+
+        assertEquals(
+            "Failed to write response to output stream\n",
+            errorOutput.text()
+        )
+
+        assertFalse(writer.canWriteResponse)
+    }
+
+// MRW-25
+
+    @Test
+    fun `does not retry partially written stderr message`() {
+
+        val output = RecordingOutputStream(
+            onWrite = {
+                throw IOException("PRIVATE_STDOUT")
+            }
+        )
+
+        val errorOutput = RecordingOutputStream(
+            onWrite = { bytes ->
+
+                buffer.write(
+                    bytes,
+                    0,
+                    minOf(5, bytes.size)
+                )
+
+                throw IOException("PRIVATE_STDERR")
+            }
+        )
+
+        val writer = MachineResponseWriter(
+            output = output,
+            errorReporter = SafeErrorReporter(errorOutput)
+        )
+
+        val result = writer.write(
+            success(),
+            CliExitCode.SUCCESS
+        )
+
+        assertEquals(CliExitCode.INTERNAL_ERROR, result)
+        assertEquals(1, output.writeAttempts)
+        assertEquals(1, errorOutput.writeAttempts)
+        assertEquals(5, errorOutput.buffer.size())
+        assertEquals(0, errorOutput.flushAttempts)
+        assertFalse(writer.canWriteResponse)
+    }
+
+// MRW-26
+
+    @Test
+    fun `handles swallowed stderr PrintStream failure`() {
+
+        val output = RecordingOutputStream(
+            onWrite = {
+                throw IOException("PRIVATE_STDOUT")
+            }
+        )
+
+        val underlying = RecordingOutputStream(
+            onWrite = {
+                throw IOException("PRIVATE_STDERR")
+            }
+        )
+
+        val errorOutput = PrintStream(
+            underlying,
+            false,
+            Charsets.UTF_8
+        )
+
+        val writer = MachineResponseWriter(
+            output = output,
+            errorReporter = SafeErrorReporter(errorOutput)
+        )
+
+        val result = writer.write(
+            success(),
+            CliExitCode.SUCCESS
+        )
+
+        assertEquals(CliExitCode.INTERNAL_ERROR, result)
+        assertEquals(1, output.writeAttempts)
+        assertEquals(1, underlying.writeAttempts)
+        assertTrue(errorOutput.checkError())
+        assertFalse(writer.canWriteResponse)
+    }
+
+// MRW-27
+
+    @Test
+    fun `handles stderr failure when fallback cannot fit`() {
+
+        val output = RecordingOutputStream()
+
+        val errorOutput = RecordingOutputStream(
+            onWrite = {
+                throw IOException("PRIVATE_STDERR")
+            }
+        )
+
+        val writer = MachineResponseWriter(
+            output = output,
+            errorReporter = SafeErrorReporter(errorOutput),
+            writer = BoundedOutputWriter(
+                maxResponseBytes = 1
+            )
+        )
+
+        val result = writer.write(
+            success(),
+            CliExitCode.SUCCESS
+        )
+
+        assertEquals(CliExitCode.INTERNAL_ERROR, result)
+        assertEquals(0, output.writeAttempts)
+        assertEquals(1, errorOutput.writeAttempts)
+        assertFalse(writer.canWriteResponse)
+    }
+
+// MRW-28
+
+    @Test
+    fun `propagates secondary cancellation without retry`() {
+
+        assertSecondaryFailurePropagated(
+            CancellationException("PRIVATE_CANCELLATION")
+        )
+    }
+
+// MRW-29
+
+    @Test
+    fun `propagates secondary interruption and restores flag`() {
+
+        val previous = Thread.interrupted()
+
+        try {
+
+            assertSecondaryFailurePropagated(
+                InterruptedException("PRIVATE_INTERRUPTION")
+            )
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+        } finally {
+
+            Thread.interrupted()
+
+            if (previous) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
+// MRW-30
+
+    @Test
+    fun `propagates secondary InterruptedIOException`() {
+
+        assertSecondaryFailurePropagated(
+            InterruptedIOException("PRIVATE_INTERRUPTION")
+        )
+    }
+
+// MRW-31
+
+    @Test
+    fun `propagates fatal secondary error`() {
+
+        assertSecondaryFailurePropagated(
+            LinkageError("PRIVATE_FATAL_ERROR")
+        )
+    }
+
+// MRW-32
+
+    @Test
+    fun `propagates secondary exception containing fatal error`() {
+
+        val exception = IOException("PRIVATE_STDERR")
+
+        exception.addSuppressed(
+            LinkageError("PRIVATE_FATAL_ERROR")
+        )
+
+        assertSecondaryFailurePropagated(exception)
+    }
+
     private fun success(
         requestId: String? = null,
         data: String = "{}"
@@ -660,7 +943,7 @@ class MachineResponseWriterTest {
 
         assertEquals(
             "Failed to write response to output stream" +
-                    System.lineSeparator(),
+                    "\n",
             fixture.stderr()
         )
 
@@ -714,11 +997,11 @@ class MachineResponseWriterTest {
 
         val writer = MachineResponseWriter(
             output = output,
-            errorOutput = PrintStream(
+            errorReporter = SafeErrorReporter(PrintStream(
                 errorBuffer,
                 true,
                 Charsets.UTF_8
-            ),
+            )),
             writer = BoundedOutputWriter(
                 maxResponseBytes = maxResponseBytes
             )
@@ -800,5 +1083,102 @@ class MachineResponseWriterTest {
 
         fun text(): String =
             buffer.toString(Charsets.UTF_8)
+    }
+
+    private fun assertSecondaryFailureHandled(
+        exception: Exception
+    ) {
+
+        val output = RecordingOutputStream(
+            onWrite = {
+                throw IOException("PRIVATE_STDOUT")
+            }
+        )
+
+        val errorOutput = RecordingOutputStream(
+            onWrite = {
+                throw exception
+            }
+        )
+
+        val writer = MachineResponseWriter(
+            output = output,
+            errorReporter = SafeErrorReporter(errorOutput)
+        )
+
+        val result = writer.write(
+            success(),
+            CliExitCode.SUCCESS
+        )
+
+        assertEquals(CliExitCode.INTERNAL_ERROR, result)
+        assertEquals(1, output.writeAttempts)
+        assertEquals(1, errorOutput.writeAttempts)
+        assertEquals(0, errorOutput.flushAttempts)
+        assertEquals("", errorOutput.text())
+        assertEquals(0, output.closeAttempts)
+        assertEquals(0, errorOutput.closeAttempts)
+        assertFalse(writer.canWriteResponse)
+
+        assertFailsWith<IllegalStateException> {
+
+            writer.write(
+                success(),
+                CliExitCode.SUCCESS
+            )
+        }
+
+        assertEquals(1, output.writeAttempts)
+        assertEquals(1, errorOutput.writeAttempts)
+    }
+
+    private inline fun <reified T : Throwable>
+            assertSecondaryFailurePropagated(
+        exception: T
+    ) {
+
+        val output = RecordingOutputStream(
+            onWrite = {
+                throw IOException("PRIVATE_STDOUT")
+            }
+        )
+
+        val errorOutput = RecordingOutputStream(
+            onWrite = {
+                throw exception
+            }
+        )
+
+        val writer = MachineResponseWriter(
+            output = output,
+            errorReporter = SafeErrorReporter(errorOutput)
+        )
+
+        val actual = assertFailsWith<T> {
+
+            writer.write(
+                success(),
+                CliExitCode.SUCCESS
+            )
+        }
+
+        assertSame(exception, actual)
+        assertEquals(1, output.writeAttempts)
+        assertEquals(1, errorOutput.writeAttempts)
+        assertEquals(0, errorOutput.flushAttempts)
+        assertEquals(0, output.closeAttempts)
+        assertEquals(0, errorOutput.closeAttempts)
+        assertFalse(writer.canWriteResponse)
+
+        assertFailsWith<IllegalStateException> {
+
+            writer.write(
+                success(),
+                CliExitCode.SUCCESS
+            )
+        }
+
+        assertEquals(1, output.writeAttempts)
+        assertEquals(1, errorOutput.writeAttempts)
     }
 }

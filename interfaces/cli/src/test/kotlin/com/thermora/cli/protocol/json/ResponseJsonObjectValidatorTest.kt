@@ -1,7 +1,6 @@
 package com.thermora.cli.protocol.json
 
 import com.thermora.cli.protocol.ProtocolLimits
-import com.thermora.cli.protocol.response.ResponseEncodeError
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit

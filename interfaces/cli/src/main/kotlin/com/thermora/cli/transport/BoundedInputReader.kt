@@ -1,5 +1,6 @@
 package com.thermora.cli.transport
 
+import com.thermora.cli.execution.failure.FailureScope
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -16,7 +17,8 @@ import java.net.SocketTimeoutException
  */
 internal class BoundedInputReader(
     private val maxRequestBytes: Int =
-        TransportLimits.MAX_REQUEST_BYTES
+        TransportLimits.MAX_REQUEST_BYTES,
+    private val failures: FailureScope = FailureScope()
 ) {
 
     init {
@@ -29,83 +31,85 @@ internal class BoundedInputReader(
     }
 
     fun read(input: InputStream): InputReadResult {
-
-        val buffer = ByteArray(
-            minOf(
-                TransportLimits.READ_BUFFER_BYTES,
-                maxRequestBytes
-            )
-        )
-
-        val output = ByteArrayOutputStream(buffer.size)
-
-        try {
-            while (true) {
-
-                ensureNotInterrupted()
-
-                val remaining = maxRequestBytes - output.size()
-
-                if (remaining == 0) {
-
-                    val extraByte = input.read()
-
-                    ensureNotInterrupted()
-
-                    if (extraByte != -1) {
-                        return requestTooLarge()
-                    }
-
-                    break
-                }
-
-                val count = input.read(
-                    buffer,
-                    0,
-                    minOf(buffer.size, remaining)
-                )
-
-                ensureNotInterrupted()
-
-                when {
-                    count == -1 -> break
-
-                    count == 0 -> {
-
-                        val nextByte = input.read()
-
-                        ensureNotInterrupted()
-
-                        if (nextByte == -1) {
-                            break
-                        }
-
-                        output.write(nextByte)
-                    }
-
-                    else -> output.write(buffer, 0, count)
-                }
-            }
+        val bytes = try {
+            readBytes(input)
         } catch (exception: InterruptedException) {
             Thread.currentThread().interrupt()
             throw exception
-        } catch (_: SocketTimeoutException) {
-            ensureNotInterrupted()
-            return inputReadFailed()
+        } catch (exception: SocketTimeoutException) {
+            return readFailure(exception)
         } catch (exception: InterruptedIOException) {
             throw exception
-        } catch (_: IOException) {
+        } catch (exception: IOException) {
+            return readFailure(exception)
+        }
+
+        return decode(bytes)
+    }
+
+    /** Reads without mapping stream exceptions. A null result denotes a size limit. */
+    fun readBytes(input: InputStream): ByteArray? {
+        val buffer = ByteArray(minOf(TransportLimits.READ_BUFFER_BYTES, maxRequestBytes))
+        val output = ByteArrayOutputStream(buffer.size)
+
+        while (true) {
 
             ensureNotInterrupted()
 
-            return inputReadFailed()
+            val remaining = maxRequestBytes - output.size()
+
+            if (remaining == 0) {
+
+                val extraByte = input.read()
+
+                ensureNotInterrupted()
+
+                if (extraByte != -1) {
+                    return null
+                }
+
+                break
+            }
+
+            val count = input.read(
+                buffer,
+                0,
+                minOf(buffer.size, remaining)
+            )
+
+            ensureNotInterrupted()
+
+            when {
+                count == -1 -> break
+
+                count == 0 -> {
+
+                    val nextByte = input.read()
+
+                    ensureNotInterrupted()
+
+                    if (nextByte == -1) {
+                        break
+                    }
+
+                    output.write(nextByte)
+                }
+
+                else -> output.write(buffer, 0, count)
+            }
         }
 
         ensureNotInterrupted()
+        return output.toByteArray()
+    }
 
-        return StrictUtf8Decoder.decode(
-            output.toByteArray()
-        )
+    fun decode(bytes: ByteArray?): InputReadResult =
+        if (bytes == null) requestTooLarge() else StrictUtf8Decoder.decode(bytes, failures)
+
+    private fun readFailure(exception: IOException): InputReadResult.Failure {
+        failures.requireRecoveryAllowed(exception)
+        ensureNotInterrupted()
+        return inputReadFailed()
     }
 
     private fun inputReadFailed(): InputReadResult.Failure =

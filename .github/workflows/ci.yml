@@ -38,6 +38,16 @@ jobs:
       - name: Build and run tests
         run: bash ./gradlew clean build --no-daemon
 
+      - name: Install CLI distribution
+        run: bash ./gradlew :interfaces:cli:installDist --no-daemon
+
+      - name: Verify installed CLI subprocesses
+        run: |
+          verification=interfaces/cli/verification/subprocess
+          dist=interfaces/cli/build/install/thermora
+          java --source 21 "$verification/LauncherVerification.java" "$dist" "$verification"
+          python3 "$verification/verify_pipes.py" "$dist"
+
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v4

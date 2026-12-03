@@ -1,6 +1,7 @@
 package com.thermora.cli.command
 
 import com.thermora.cli.execution.CliExitCode
+import com.thermora.cli.execution.ensureExecutionNotInterrupted
 import java.util.Collections
 
 /**
@@ -17,7 +18,11 @@ internal class CommandDispatcher(
 
     fun dispatch(args: Array<String>): CliExitCode {
 
-        return when (val result = parser.parse(args)) {
+        ensureExecutionNotInterrupted()
+        val result = parser.parse(args)
+        ensureExecutionNotInterrupted()
+
+        return when (result) {
 
             is CommandParseResult.Success ->
                 execute(result.arguments)

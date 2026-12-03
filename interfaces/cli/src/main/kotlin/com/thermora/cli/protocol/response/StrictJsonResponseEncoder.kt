@@ -1,9 +1,11 @@
 package com.thermora.cli.protocol.response
 
+import com.thermora.cli.protocol.json.ResponseEncodeError
 import com.fasterxml.jackson.core.JsonGenerator
 import com.fasterxml.jackson.core.JsonToken
 import com.fasterxml.jackson.core.exc.StreamConstraintsException
 import com.fasterxml.jackson.core.exc.StreamReadException
+import com.thermora.cli.execution.failure.FailureScope
 import com.thermora.cli.protocol.ProtocolLimits
 import com.thermora.cli.protocol.json.InvalidProtocolJson
 import com.thermora.cli.protocol.json.ProtocolJsonFactory
@@ -15,7 +17,7 @@ import com.thermora.foundation.common.diagnostic.DiagnosticSeverity
 import java.io.IOException
 import java.io.OutputStream
 
-internal class StrictJsonResponseEncoder {
+internal class StrictJsonResponseEncoder(private val failures: FailureScope = FailureScope()) {
     fun encode(response: ResponseEnvelope): ResponseEncodeResult = try {
         val requestId = response.requestId
         if (requestId != null && !REQUEST_ID.matches(requestId)) throw InvalidProtocolJson()
@@ -46,15 +48,20 @@ internal class StrictJsonResponseEncoder {
             generator.writeEndObject()
         }
         ResponseEncodeResult.Success(output.json())
-    } catch (_: InvalidProtocolJson) {
+    } catch (exception: InvalidProtocolJson) {
+        failures.requireRecoveryAllowed(exception)
         invalidResponse()
-    } catch (_: StreamReadException) {
+    } catch (exception: StreamReadException) {
+        failures.requireRecoveryAllowed(exception)
         invalidResponse()
-    } catch (_: ResponseLimitExceeded) {
+    } catch (exception: ResponseLimitExceeded) {
+        failures.requireRecoveryAllowed(exception)
         limitExceeded()
-    } catch (_: StreamConstraintsException) {
+    } catch (exception: StreamConstraintsException) {
+        failures.requireRecoveryAllowed(exception)
         limitExceeded()
-    } catch (_: ResponseTooLarge) {
+    } catch (exception: ResponseTooLarge) {
+        failures.requireRecoveryAllowed(exception)
         ResponseEncodeResult.Failure(ResponseEncodeError.RESPONSE_TOO_LARGE, "Response exceeds the UTF-8 byte limit")
     } catch (exception: InterruptedException) {
         Thread.currentThread().interrupt()
@@ -90,7 +97,8 @@ internal class StrictJsonResponseEncoder {
 
     private fun nextDataToken(reader: ProtocolJsonReader): JsonToken? = try {
         reader.nextToken()
-    } catch (_: StreamConstraintsException) {
+    } catch (exception: StreamConstraintsException) {
+        failures.requireRecoveryAllowed(exception)
         // Full-response depth is checked by the generator before the parser can exceed its own depth limit.
         throw ResponseTooLarge()
     }

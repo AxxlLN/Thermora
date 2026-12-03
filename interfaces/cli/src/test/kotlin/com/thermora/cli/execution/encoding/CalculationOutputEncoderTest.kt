@@ -14,7 +14,7 @@ import com.thermora.cli.binding.ModelBinding
 import com.thermora.cli.execution.calculation.CalculationExecutionResult
 import com.thermora.cli.protocol.ProtocolLimits
 import com.thermora.cli.protocol.json.ProtocolJsonFactory
-import com.thermora.cli.protocol.response.ResponseEncodeError
+import com.thermora.cli.protocol.json.ResponseEncodeError
 import com.thermora.cli.testing.RecordingSnapshotCodec
 import com.thermora.cli.testing.TestInput
 import com.thermora.cli.testing.TestModelFixture

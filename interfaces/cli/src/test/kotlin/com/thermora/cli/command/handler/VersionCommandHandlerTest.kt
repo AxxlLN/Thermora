@@ -1,5 +1,6 @@
 package com.thermora.cli.command.handler
 
+import com.thermora.cli.diagnostics.SafeErrorReporter
 import com.thermora.cli.command.CommandArguments
 import com.thermora.cli.execution.CliExitCode
 import com.thermora.cli.execution.response.MachineResponseWriter
@@ -69,11 +70,11 @@ class VersionCommandHandlerTest {
         val handler = VersionCommandHandler(
             responseWriter = MachineResponseWriter(
                 output = output,
-                errorOutput = PrintStream(
+                errorReporter = SafeErrorReporter(PrintStream(
                     errors,
                     true,
                     Charsets.UTF_8
-                )
+                ))
             )
         )
 
@@ -189,11 +190,11 @@ class VersionCommandHandlerTest {
         val handler = VersionCommandHandler(
             responseWriter = MachineResponseWriter(
                 output = output,
-                errorOutput = PrintStream(
+                errorReporter = SafeErrorReporter(PrintStream(
                     errors,
                     true,
                     Charsets.UTF_8
-                )
+                ))
             )
         )
 
@@ -264,11 +265,11 @@ class VersionCommandHandlerTest {
 
         val responseWriter = MachineResponseWriter(
             output = output,
-            errorOutput = PrintStream(
+            errorReporter = SafeErrorReporter(PrintStream(
                 errors,
                 true,
                 Charsets.UTF_8
-            )
+            ))
         )
 
         val handler = VersionCommandHandler(

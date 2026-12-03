@@ -15,6 +15,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertFalse
+import java.util.concurrent.CancellationException
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class RequestPreparerTest {
 
@@ -844,6 +847,408 @@ class RequestPreparerTest {
     }
 
     // ---------------------------------------------------------
+// Trusted request identifier reporting
+// ---------------------------------------------------------
+
+    @Test
+    fun `prepare should report trusted request identifier exactly once`() {
+
+        val fixture = TestModelFixture()
+
+        val identifiers = mutableListOf<String>()
+
+        val result = RequestPreparer(
+            bindings = fixture.registry,
+            onTrustedRequestId = { identifiers.add(it) }
+        ).prepare(
+            request().byteInputStream(Charsets.UTF_8)
+        )
+
+        assertIs<RequestPreparationResult.Success>(result)
+
+        assertEquals(
+            listOf(TestModelFixture.REQUEST_ID),
+            identifiers
+        )
+    }
+
+    @Test
+    fun `prepare should report identifier before input decoding`() {
+
+        val identifiers = mutableListOf<String>()
+
+        val fixture = TestModelFixture(
+            decodeInput = {
+
+                assertEquals(
+                    listOf(TestModelFixture.REQUEST_ID),
+                    identifiers
+                )
+
+                SnapshotCodecResult.Success(TestInput(42.0))
+            }
+        )
+
+        val result = RequestPreparer(
+            bindings = fixture.registry,
+            onTrustedRequestId = { identifiers.add(it) }
+        ).prepare(
+            request().byteInputStream(Charsets.UTF_8)
+        )
+
+        assertIs<RequestPreparationResult.Success>(result)
+
+        assertEquals(1, identifiers.size)
+        assertEquals(1, fixture.inputCodec.decodeCalls)
+    }
+
+    @Test
+    fun `prepare should report identifier for unsupported protocol version`() {
+
+        assertReportedIdentifier(
+            json = request(protocolVersion = 2),
+            expected = TestModelFixture.REQUEST_ID
+        )
+    }
+
+    @Test
+    fun `prepare should report identifier for invalid model identifier`() {
+
+        assertReportedIdentifier(
+            json = request(modelId = "Invalid Model"),
+            expected = TestModelFixture.REQUEST_ID
+        )
+    }
+
+    @Test
+    fun `prepare should report identifier for unknown envelope field`() {
+
+        val json = request().replace(
+            "\"protocolVersion\":",
+            "\"unexpected\":true,\"protocolVersion\":"
+        )
+
+        assertReportedIdentifier(
+            json = json,
+            expected = TestModelFixture.REQUEST_ID
+        )
+    }
+
+    @Test
+    fun `prepare should report identifier for unknown model`() {
+
+        assertReportedIdentifier(
+            json = request(modelId = "unknown-model"),
+            expected = TestModelFixture.REQUEST_ID
+        )
+    }
+
+    @Test
+    fun `prepare should report identifier for compatibility failures`() {
+
+        val requests = listOf(
+            request(modelVersion = "9.0.0"),
+            request(schemaId = "wrong.schema"),
+            request(schemaVersion = 99)
+        )
+
+        for (json in requests) {
+
+            assertReportedIdentifier(
+                json = json,
+                expected = TestModelFixture.REQUEST_ID
+            )
+        }
+    }
+
+    @Test
+    fun `prepare should not report identifier for empty request`() {
+
+        assertReportedIdentifier(
+            json = "",
+            expected = null
+        )
+    }
+
+    @Test
+    fun `prepare should not report identifier for malformed JSON`() {
+
+        assertReportedIdentifier(
+            json = """{"requestId":"trusted-id","input":""",
+            expected = null
+        )
+    }
+
+    @Test
+    fun `prepare should not report identifier for duplicate identifier`() {
+
+        val json = request().replace(
+            "\"requestId\":",
+            "\"requestId\":\"duplicate\",\"requestId\":"
+        )
+
+        assertReportedIdentifier(
+            json = json,
+            expected = null
+        )
+    }
+
+    @Test
+    fun `prepare should not report identifier for trailing JSON document`() {
+
+        assertReportedIdentifier(
+            json = request() + " {}",
+            expected = null
+        )
+    }
+
+    @Test
+    fun `prepare should not report invalid request identifier`() {
+
+        val identifiers = listOf(
+            "",
+            "invalid request id",
+            "invalid/id",
+            "a".repeat(4096)
+        )
+
+        for (identifier in identifiers) {
+
+            assertReportedIdentifier(
+                json = request(requestId = identifier),
+                expected = null
+            )
+        }
+    }
+
+    @Test
+    fun `prepare should not report identifier after transport failure`() {
+
+        val fixture = TestModelFixture()
+
+        val identifiers = mutableListOf<String>()
+
+        val input = object : InputStream() {
+
+            override fun read(): Int {
+
+                throw IOException("Private transport failure")
+            }
+        }
+
+        val result = RequestPreparer(
+            bindings = fixture.registry,
+            onTrustedRequestId = { identifiers.add(it) }
+        ).prepare(input)
+
+        assertIs<RequestPreparationResult.Failure>(result)
+
+        assertTrue(identifiers.isEmpty())
+
+        assertNoDecoding(fixture)
+    }
+
+    @Test
+    fun `prepare should report identifier before unexpected codec exception`() {
+
+        val identifiers = mutableListOf<String>()
+
+        val original = IllegalStateException(
+            "Private codec failure"
+        )
+
+        val fixture = TestModelFixture(
+            decodeInput = {
+                throw original
+            }
+        )
+
+        val preparer = RequestPreparer(
+            bindings = fixture.registry,
+            onTrustedRequestId = { identifiers.add(it) }
+        )
+
+        val thrown = assertFailsWith<IllegalStateException> {
+
+            preparer.prepare(
+                request().byteInputStream(Charsets.UTF_8)
+            )
+        }
+
+        assertSame(original, thrown)
+
+        assertEquals(
+            listOf(TestModelFixture.REQUEST_ID),
+            identifiers
+        )
+
+        assertEquals(1, fixture.inputCodec.decodeCalls)
+
+        assertNoExecution(fixture)
+    }
+
+    @Test
+    fun `prepare should propagate unexpected callback exception`() {
+
+        val fixture = TestModelFixture()
+
+        val original = IllegalStateException(
+            "Private callback failure"
+        )
+
+        var calls = 0
+
+        val preparer = RequestPreparer(
+            bindings = fixture.registry,
+            onTrustedRequestId = {
+
+                calls++
+
+                throw original
+            }
+        )
+
+        val thrown = assertFailsWith<IllegalStateException> {
+
+            preparer.prepare(
+                request().byteInputStream(Charsets.UTF_8)
+            )
+        }
+
+        assertSame(original, thrown)
+
+        assertEquals(1, calls)
+
+        assertNoDecoding(fixture)
+    }
+
+    @Test
+    fun `prepare should propagate callback cancellation`() {
+
+        val fixture = TestModelFixture()
+
+        val original = CancellationException(
+            "Private cancellation"
+        )
+
+        val preparer = RequestPreparer(
+            bindings = fixture.registry,
+            onTrustedRequestId = {
+                throw original
+            }
+        )
+
+        val thrown = assertFailsWith<CancellationException> {
+
+            preparer.prepare(
+                request().byteInputStream(Charsets.UTF_8)
+            )
+        }
+
+        assertSame(original, thrown)
+
+        assertNoDecoding(fixture)
+    }
+
+    @Test
+    fun `prepare should stop when identifier callback interrupts thread`() {
+
+        val previous = Thread.interrupted()
+
+        try {
+
+            val fixture = TestModelFixture()
+
+            val identifiers = mutableListOf<String>()
+
+            val preparer = RequestPreparer(
+                bindings = fixture.registry,
+                onTrustedRequestId = {
+
+                    identifiers.add(it)
+
+                    Thread.currentThread().interrupt()
+                }
+            )
+
+            assertFailsWith<InterruptedException> {
+
+                preparer.prepare(
+                    request().byteInputStream(Charsets.UTF_8)
+                )
+            }
+
+            assertTrue(
+                Thread.currentThread().isInterrupted
+            )
+
+            assertEquals(
+                listOf(TestModelFixture.REQUEST_ID),
+                identifiers
+            )
+
+            assertNoDecoding(fixture)
+
+        } finally {
+
+            Thread.interrupted()
+
+            if (previous) {
+                Thread.currentThread().interrupt()
+            }
+        }
+    }
+
+    @Test
+    fun `prepare should report independent identifiers for sequential requests`() {
+
+        val fixture = TestModelFixture()
+
+        val identifiers = mutableListOf<String>()
+
+        val preparer = RequestPreparer(
+            bindings = fixture.registry,
+            onTrustedRequestId = { identifiers.add(it) }
+        )
+
+        val first = preparer.prepare(
+            request(requestId = "first")
+                .byteInputStream(Charsets.UTF_8)
+        )
+
+        val second = preparer.prepare(
+            request(
+                requestId = "second",
+                modelId = "unknown-model"
+            ).byteInputStream(Charsets.UTF_8)
+        )
+
+        val third = preparer.prepare(
+            request(requestId = "invalid id")
+                .byteInputStream(Charsets.UTF_8)
+        )
+
+        val fourth = preparer.prepare(
+            request(requestId = "fourth")
+                .byteInputStream(Charsets.UTF_8)
+        )
+
+        assertIs<RequestPreparationResult.Success>(first)
+        assertIs<RequestPreparationResult.Failure>(second)
+        assertIs<RequestPreparationResult.Failure>(third)
+        assertIs<RequestPreparationResult.Success>(fourth)
+
+        assertEquals(
+            listOf("first", "second", "fourth"),
+            identifiers
+        )
+
+        assertEquals(2, fixture.inputCodec.decodeCalls)
+
+        assertNoExecution(fixture)
+    }
+
+    // ---------------------------------------------------------
     // Test helpers
     // ---------------------------------------------------------
 
@@ -933,5 +1338,37 @@ class RequestPreparerTest {
         assertEquals(0, fixture.model.validateCalls)
 
         assertEquals(0, fixture.model.calculateCalls)
+    }
+
+    private fun assertReportedIdentifier(
+        json: String,
+        expected: String?
+    ) {
+
+        val fixture = TestModelFixture()
+
+        val identifiers = mutableListOf<String>()
+
+        val result = RequestPreparer(
+            bindings = fixture.registry,
+            onTrustedRequestId = { identifiers.add(it) }
+        ).prepare(
+            json.byteInputStream(Charsets.UTF_8)
+        )
+
+        val failure =
+            assertIs<RequestPreparationResult.Failure>(result)
+
+        assertEquals(
+            expected,
+            failure.requestId
+        )
+
+        assertEquals(
+            listOfNotNull(expected),
+            identifiers
+        )
+
+        assertNoDecoding(fixture)
     }
 }

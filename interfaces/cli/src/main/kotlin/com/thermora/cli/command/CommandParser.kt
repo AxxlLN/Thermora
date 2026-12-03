@@ -21,7 +21,7 @@ internal class CommandParser {
         val command = CliCommand.fromName(commandName)
             ?: return failure(
                 CommandParseError.UNKNOWN_COMMAND,
-                "Unknown command: ${args[0]}"
+                "Unknown command"
             )
 
         val arguments = args.drop(1)

@@ -7,7 +7,7 @@ import com.thermora.cli.protocol.error.ProtocolError
 import com.thermora.cli.protocol.error.ProtocolErrorCode
 import com.thermora.cli.protocol.error.ProtocolErrorStage
 import com.thermora.cli.protocol.request.RequestDecodeResult
-import com.thermora.cli.protocol.response.ResponseEncodeError
+import com.thermora.cli.protocol.json.ResponseEncodeError
 import com.thermora.cli.transport.InputReadError
 import com.thermora.cli.transport.OutputWriteError
 import com.thermora.cli.transport.OutputWriteResult
